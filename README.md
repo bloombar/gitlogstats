@@ -321,6 +321,7 @@ Installing `gitlogstats` also installs `aistats`, a second command for courses i
 aistats -r https://github.com/owner/student-project.git -s 09/01/2029 -e 12/15/2029
 aistats -rf repos.txt -a developer -f json
 aistats -rf repos.txt -a session -c
+aistats -rf repos.txt -g --min-messages 3
 ```
 
 It clones repositories the same way (`-r` or `-rf`, the `repos/` folder, `--clobber`) and reads the transcripts from **every branch pushed to the remote**, without checking any branch out. A session saved on several branches is counted once, using its most recently saved copy. `-b BRANCH` reads one branch only, `-u` selects one developer by exact git username or email, `-c` removes rows with no human messages, `-f` picks the format and `-v` reports on standard error which files were read, which duplicates were dropped and which files were skipped and why (for example, no readable `.meta.json`). Only events inside `-s`/`-e` (local time, with the optional times of day of `gitlogstats`) are counted.
@@ -330,7 +331,7 @@ The default output has one row per developer per repository, with these columns:
 | Column | Meaning |
 | --- | --- |
 | `repository`, `username`, `email` | the repository (`owner/name`), and the developer's git username and email from the meta files; sessions are grouped by exact username across tools |
-| `github_username` | empty for now (GitHub users are not matched yet); the column is there for the scoring notebook |
+| `github_username` | the developer's GitHub login with `-g/--github` (see below), otherwise empty; the column is there for the scoring notebook |
 | `sessions` | sessions with at least one human message in the date range |
 | `active_days` | distinct local days with at least one human message |
 | `human_messages`, `human_words` | prompts typed by the human, and the words in them |
@@ -341,6 +342,27 @@ The default output has one row per developer per repository, with these columns:
 | `agent_breaches` | shell commands the agents ran that break the course's git conventions: `git push` with `--force`, `-f` or `--force-with-lease`; `git rebase`; `--no-verify` on any git command, or `git commit -n`; setting `core.hooksPath`; and `git push <remote> main` or `master`. They count whether or not they succeeded |
 
 `-a developer` gives one row per developer summed over all repositories (`repository` becomes `repositories`, the number of repositories with activity; a day worked in several repositories counts once in `active_days`). `-a session` gives one row per session, with `repository, username, email, tool, session_id, branches, first_activity, last_activity` and the counts, to help an instructor choose which transcripts to read.
+
+### Pull requests and their transcripts (`-g/--github`)
+
+With `-g` (or `--github`), `aistats` also asks GitHub, through the GitHub CLI (`gh`, installed and signed in, as for `gitlogstats --github`), which pull requests each student opened, and checks whether a transcript covers each one. A pull request is **covered** by a session of the same student that was saved on the pull request's head branch (the branch names the session's meta files list).
+
+- **GitHub usernames.** Students are asked to set `git config user.name` to their GitHub username, so a git user name equal to the login of a pull-request author, reviewer or contributor (ignoring case) is that user. Other names are matched by email, username and display name, as `gitlogstats --github` does. The repository's commit authors are matched too, so a student who saved no transcript is still recognised. Several git names of one GitHub user become one row. `-v` lists every match, ambiguous name and unmatched name.
+- **New columns**, after all the others in the default and `-a developer` outputs (summed over repositories with `-a developer`, where a developer is their GitHub user):
+
+| Column | Meaning |
+| --- | --- |
+| `prs_opened` | the student's pull requests created in the `-s`/`-e` range, in any state (with `-b`, only those into that branch) |
+| `prs_without_transcript` | of those, the ones no session of the student covers |
+| `unsupervised_prs` | of the covered ones, those whose covering sessions hold, all together, fewer human messages than `--min-messages` (default 2): the agent was given one prompt and left alone. Messages are counted over the whole sessions, not only the date range, since the work on a pull request may have started before it |
+
+- `-a session` gains a `pull_requests` column listing the pull requests each session covers, e.g. `#3; #7`.
+- A student who opened pull requests but saved no transcript gets a row named by their GitHub login, with every transcript count 0 and `prs_without_transcript` equal to `prs_opened`. `-c` keeps such rows, since pull requests are activity.
+- `-u` also accepts a GitHub login (ignoring case). A student's pull requests are always checked against all of their sessions, even when `-u` picks one of their emails.
+- Pull requests by bots, deleted accounts, or logins that match no git identity in the repository are ignored (listed with `-v`).
+- If GitHub cannot be read for a repository (not on github.com, rate limit, no access), a message on standard error says why and its GitHub columns are left empty (`null` in JSON). Without `-g`, the output is exactly as before.
+
+Limitations: the match is by branch **name** only. A pull request from a fork has its head branch in the fork, so it counts as covered by a session saved on a branch of the same name in the base repository (for example `main`). A pull request whose fork was deleted has no head branch and is never covered. A session only covers a pull request if its meta file was saved on the head branch, so a student who works on one branch and opens the pull request from another is reported as having no transcript.
 
 ### What each tool records
 

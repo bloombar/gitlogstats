@@ -9,11 +9,30 @@ import subprocess
 import sys
 
 from . import GitLogsParser
-from . import ai_stats
+from . import ai_github, ai_stats
 from .__main__ import distinct_labels, url_without_credentials, valid_date
 from .clones import clone_or_fetch, remove_clones
 from .dates import range_end, range_start
+from .github import GitHubError, GitHubUnavailable, check_gh, github_repo_from_url
 from .transcripts import BranchNotFound, load_sessions
+
+
+def at_least_one(text):
+    """
+    AI-10: read --min-messages.
+    @param text: the value given
+    @returns: the number
+    @raises argparse.ArgumentTypeError: if it is not a whole number of at least 1
+    """
+    try:
+        value = int(text)
+    except ValueError:
+        value = 0
+    if value < 1:
+        raise argparse.ArgumentTypeError(
+            f"must be a whole number of at least 1: {text!r}"
+        )
+    return value
 
 
 def build_parser():
@@ -97,6 +116,25 @@ def build_parser():
         choices=ai_stats.MODES,
     )
     parser.add_argument(
+        "-g",
+        "--github",
+        help="Also match each developer to their GitHub user and report, per "
+        "developer, the pull requests they opened in the date range, how many "
+        "of them no saved session covers (no session saved on the pull "
+        "request's head branch) and how many only had sessions with fewer "
+        "than --min-messages human messages. Needs the GitHub CLI (gh), "
+        "signed in",
+        default=False,
+        action="store_true",
+    )
+    parser.add_argument(
+        "--min-messages",
+        help="With --github: a pull request whose covering sessions hold "
+        "fewer human messages than this, in all, is unsupervised (default 2)",
+        default=2,
+        type=at_least_one,
+    )
+    parser.add_argument(
         "-v",
         "--verbose",
         help="Output debugging info: the files read, duplicates dropped and "
@@ -115,22 +153,67 @@ def build_parser():
     return parser
 
 
-def rows_for_repository(sessions, label, args):
+def selected(session, user, github):
     """
-    AI-5, AI-8: the rows of one repository.
+    AI-8, AI-11: whether -u selects a session: its git user name or email,
+    exactly, or (with --github) the GitHub user it is matched to, ignoring case.
+    @param session: a transcripts.Session
+    @param user: the -u value
+    @param github: an ai_github.GitHubData, or None
+    """
+    if user in (session.username, session.email):
+        return True
+    login = github.login(session.username) if github else None
+    return login is not None and login.casefold() == user.casefold()
+
+
+def rows_for_repository(sessions, label, args, github=None, log=lambda m: None):
+    """
+    AI-5, AI-8, AI-10, AI-11: the rows of one repository.
     @param sessions: the transcripts.Session list of the repository
     @param label: the repository label (OUT-8)
     @param args: the parsed command-line arguments
+    @param github: with --github, the repository's ai_github.GitHubData, or
+        None if GitHub could not be read for it (the columns are then None)
+    @param log: a function that reports a diagnostic message (-v)
     @returns: the rows, after -u and -c
     """
+    chosen = sessions
     if args.user is not None:
-        sessions = [s for s in sessions if args.user in (s.username, s.email)]
+        chosen = [s for s in sessions if selected(s, args.user, github)]
     start, end = range_start(args.start), range_end(args.end)
-    if args.aggregate == ai_stats.SESSION:
-        rows = ai_stats.session_rows(label, sessions, start, end)
+    session_mode = args.aggregate == ai_stats.SESSION
+    if session_mode:
+        rows = ai_stats.session_rows(label, chosen, start, end)
     else:
-        rows = ai_stats.developer_rows(label, sessions, start, end)
+        rows = ai_stats.developer_rows(label, chosen, start, end)
+    if args.github and github is None:
+        rows = ai_github.unavailable(rows, session_mode)
+    elif session_mode and github is not None:
+        rows = ai_github.session_rows(rows, sessions, github, args, log)
+    elif github is not None:
+        rows = ai_github.developer_rows(label, rows, sessions, github, args, log)
     return ai_stats.clean(rows) if args.clean else rows
+
+
+def read_github(repo_url, repo_dir, sessions, log):
+    """
+    AI-11: read GitHub for one repository, or say on standard error why it
+    cannot be read (CLI-3).
+    @param repo_url: the repository URL, without credentials
+    @param repo_dir: the clone
+    @param sessions: the repository's sessions
+    @param log: a function that reports a diagnostic message (-v)
+    @returns: an ai_github.GitHubData, or None
+    """
+    try:
+        github_repo = github_repo_from_url(repo_url)
+        if github_repo is None:
+            raise GitHubError("not a github.com repository")
+        return ai_github.fetch(repo_dir, sessions, github_repo, log)
+    except GitHubError as exc:
+        print(f"aistats: no GitHub statistics for {repo_url}: {exc}", file=sys.stderr)
+        return None
 
 
 def main(argv=None):
@@ -147,6 +230,14 @@ def main(argv=None):
     def log(message):
         if args.verbose:
             print(f"aistats: {message}", file=sys.stderr)
+
+    # AI-11, CLI-3: check the GitHub CLI before anything is cloned
+    if args.github:
+        try:
+            check_gh()
+        except GitHubUnavailable as exc:
+            print(str(exc).replace("gitlogstats:", "aistats:", 1), file=sys.stderr)
+            sys.exit(1)
 
     repository_urls = [args.repository]
     if args.repofile:
@@ -186,18 +277,17 @@ def main(argv=None):
             )
             failed = True
             continue
-        analyzed.append(
-            (repo_url, repo_dir, label, rows_for_repository(sessions, label, args))
-        )
+        github = None
+        if args.github:
+            github = read_github(safe_url, repo_dir, sessions, log)
+        rows = rows_for_repository(sessions, label, args, github, log)
+        analyzed.append((repo_url, repo_dir, label, rows))
 
     distinct_labels(analyzed)
     rows = [row for _url, _dir, _label, repo_rows in analyzed for row in repo_rows]
-    fieldnames = ai_stats.SESSION_FIELDNAMES
     if args.aggregate == ai_stats.DEVELOPER:
-        rows = ai_stats.aggregate_developers(rows)
-        fieldnames = ai_stats.DEVELOPER_FIELDNAMES
-    elif args.aggregate is None:
-        fieldnames = ai_stats.FIELDNAMES
+        rows = ai_stats.aggregate_developers(rows, args.github)
+    fieldnames = ai_stats.fieldnames(args.aggregate, args.github)
 
     formatter = GitLogsParser(
         repo=None, start=args.start, end=args.end, username=None, verbose=args.verbose

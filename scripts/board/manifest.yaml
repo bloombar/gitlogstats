@@ -86,13 +86,13 @@
   full: "agent_breaches counts the shell commands the agents ran that break the
     course's git conventions, whether or not the command succeeded: git push
     with --force, -f (also in a cluster such as -fu), --force-with-lease or a +
-    refspec; git rebase; any git command with --no-verify; git config that sets
-    core.hooksPath (reading or unsetting it is not a breach), also git -c
-    core.hooksPath=...; and git push <remote> main or master (also HEAD:main and
-    refs/heads/main). A command is split into its simple commands at &&, , ;, ,
-    & and line breaks outside quotes (using shlex), and each is checked on its
-    own, after any NAME=value assignments, wrappers such as sudo or env, and a
-    bash -c \"...\" script; text…"
+    refspec; git rebase; any git command with --no-verify, and git commit with
+    -n (also in a cluster such as -an, but not as the value of -m); git config
+    that sets core.hooksPath (reading or unsetting it is not a breach), also git
+    -c core.hooksPath=...; and git push <remote> main or master (also HEAD:main
+    and refs/heads/main). A command is split into its simple commands at &&, ,
+    ;, , & and line breaks outside quotes (using shlex), and each is checked on
+    its own, after any…"
   section: §7 AI Agent Engagement
   family: AI
   phase: 1
@@ -119,8 +119,56 @@
     they are combined), -a developersession, -v (AI-1) and --clobber. The
     default output has one row per developer per repository, with the columns
     repository (the owner/name label of OUT-8), username, email (the git emails
-    of the developer's sessions, joined as in STAT-13), github_username (empty;
-    matching GitHub users is not done…"
+    of the developer's sessions, joined as in STAT-13), github_username (empty
+    without --github; see AI-9), then…"
+  section: §7 AI Agent Engagement
+  family: AI
+  phase: 1
+  status: Done
+- id: AI-9
+  title: Matching students to GitHub users
+  full: "With -g/--github (AI-11), aistats fills github_username with each
+    developer's GitHub login. The identities matched are the git user names and
+    emails in the transcripts' meta files and the commit authors (name and
+    email) of every branch of the clone; the candidates are the repository's
+    pull-request authors, reviewers and contributors, as for gitlogstats
+    (STAT-11), leaving out bots (logins ending in [bot]) and deleted accounts
+    (ghost), which are never students. The course requires students to set git
+    config user.name to their GitHub username, so the first tier is: the name
+    equals a candidate login, ignoring case (tier git_user_name). A name not
+    matched that way goes through the tiers of…"
+  section: §7 AI Agent Engagement
+  family: AI
+  phase: 1
+  status: Done
+- id: AI-10
+  title: Pull requests without a transcript, or left to the agent
+  full: "With --github, the default and -a developer outputs gain three columns
+    after all others: prs_opened, prs_without_transcript and unsupervised_prs.
+    They count the pull requests a student authored whose creation time
+    (created_at) is in the -s/-e range (inclusive local time, FILT-1 and
+    FILT-9), in any state, and, with -b BRANCH, only those whose base branch is
+    that branch, as gitlogstats -b does (CLI-3). A pull request is covered by a
+    session when the session belongs to the same student (its meta file's git
+    user name is matched to the pull request author's login, AI-9, ignoring
+    case) and the pull request's head branch name is in the session's branches
+    (AI-7, from its meta files).…"
+  section: §7 AI Agent Engagement
+  family: AI
+  phase: 1
+  status: Done
+- id: AI-11
+  title: The --github option of aistats
+  full: "aistats -g/--github uses the GitHub CLI (gh) like gitlogstats --github
+    (CLI-3): it checks that gh is installed and signed in before anything is
+    cloned, and otherwise exits with status 1 and one message on standard error
+    (aistats: --github needs the GitHub CLI (gh), which is not installed. ... or
+    aistats: --github needs the GitHub CLI (gh) to be signed in. ...). For a
+    repository not on github.com, or when GitHub cannot be read for it (rate
+    limit, network, no access), aistats: no GitHub statistics for <URL>:
+    <reason> is printed on standard error, the run goes on, and that
+    repository's github_username, prs_opened, prs_without_transcript,
+    unsupervised_prs and pull_requests are empty (null in…"
   section: §7 AI Agent Engagement
   family: AI
   phase: 1

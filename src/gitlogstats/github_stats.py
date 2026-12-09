@@ -47,6 +47,52 @@ def warn(repo_url, reason):
     )
 
 
+def candidate_profiles(github_repo, prs):
+    """
+    STAT-11: the GitHub users active in a repository, with their profiles:
+    pull request authors and reviewers (STAT-16) and the accounts GitHub
+    counts as contributors.
+    @param github_repo: "owner/repo"
+    @param prs: the list from fetch_pull_requests
+    @returns: ({login: {"name", "email"}}, the number of API calls made); a
+        deleted account (ghost) or a missing profile has no name or email
+    @raises GitHubError: if a request fails other than with a missing profile
+    """
+    api_calls = 0
+    logins = {pr["login"] for pr in prs} | contributor_logins(github_repo)
+    logins |= {review["login"] for review in reviews_on(prs)}
+    candidates = {}
+    for login in sorted(logins):
+        profile = {"name": None, "email": None}
+        if login != GHOST_LOGIN:
+            api_calls += 1
+            try:
+                profile = user_profile(login)
+            except GitHubError as exc:
+                # only a missing profile is skipped; a rate limit or network
+                # error must not quietly drop matching tiers (CLI-3)
+                if "(HTTP 404)" not in str(exc):
+                    raise
+        candidates[login] = profile
+    return candidates, api_calls
+
+
+def report_matches(names, matches, ambiguous, say):
+    """
+    STAT-11: list the matched, ambiguous and unmatched identities (-v).
+    @param names: every identity name that was tried
+    @param matches: {name: (login, tier)}
+    @param ambiguous: {name: [tiers]}
+    @param say: a function that prints one diagnostic message
+    """
+    for name, (login, tier) in sorted(matches.items()):
+        say(f"GitHub match: {name} -> {login} ({tier})")
+    for name, tiers in sorted(ambiguous.items()):
+        say(f"GitHub ambiguous: {name} ({', '.join(tiers)})")
+    for name in sorted(set(names) - set(matches)):
+        say(f"GitHub unmatched: {name}")
+
+
 def fetch(parser, identities, github_repo):
     """
     STAT-8 to STAT-11, STAT-14, STAT-15: fetch the repository's pull requests,
@@ -73,21 +119,8 @@ def fetch(parser, identities, github_repo):
         pushes = fetch_pushes(github_repo, branch)
 
     reviews = reviews_on(prs)
-    logins = {pr["login"] for pr in prs} | contributor_logins(github_repo)
-    logins |= {review["login"] for review in reviews}
-    candidates = {}
-    for login in sorted(logins):
-        profile = {"name": None, "email": None}
-        if login != GHOST_LOGIN:
-            api_calls += 1
-            try:
-                profile = user_profile(login)
-            except GitHubError as exc:
-                # only a missing profile is skipped; a rate limit or network
-                # error must not quietly drop matching tiers (CLI-3)
-                if "(HTTP 404)" not in str(exc):
-                    raise
-        candidates[login] = profile
+    candidates, calls = candidate_profiles(github_repo, prs)
+    api_calls += calls
 
     # one commit per email shows which account GitHub links that email to
     linked_emails = {}
@@ -102,12 +135,7 @@ def fetch(parser, identities, github_repo):
         candidates,
         linked_emails,
     )
-    for name, (login, tier) in sorted(matches.items()):
-        parser.verboseprint(f"GitHub match: {name} -> {login} ({tier})")
-    for name, tiers in sorted(ambiguous.items()):
-        parser.verboseprint(f"GitHub ambiguous: {name} ({', '.join(tiers)})")
-    for name in sorted(set(identities) - set(matches)):
-        parser.verboseprint(f"GitHub unmatched: {name}")
+    report_matches(identities, matches, ambiguous, parser.verboseprint)
 
     # STAT-13: public emails of the matched users; a matched user who was not
     # a candidate (found through a linked email) has a profile fetched now
