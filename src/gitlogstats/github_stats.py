@@ -14,6 +14,7 @@ from .github import (
     GHOST_LOGIN,
     ACTIVITY_FIELDNAMES,
     GITHUB_FIELDNAMES,
+    REVIEW_FIELDNAMES,
     GitHubError,
     commit_login,
     contributor_logins,
@@ -33,7 +34,9 @@ from .github import (
 from .identity import consolidate, match_identities, unavailable_row
 
 # the columns that show activity; a row with all of these zero or empty is idle
-ACTIVITY_FIELDS = FIELDNAMES[4:] + GITHUB_FIELDNAMES[1:] + ACTIVITY_FIELDNAMES
+ACTIVITY_FIELDS = (
+    FIELDNAMES[4:] + GITHUB_FIELDNAMES[1:] + ACTIVITY_FIELDNAMES + REVIEW_FIELDNAMES
+)
 
 
 def warn(repo_url, reason):
@@ -93,7 +96,7 @@ def report_matches(names, matches, ambiguous, say):
         say(f"GitHub unmatched: {name}")
 
 
-def fetch(parser, identities, github_repo):
+def fetch(parser, identities, github_repo, reviews=False):
     """
     STAT-8 to STAT-11, STAT-14, STAT-15: fetch the repository's pull requests,
     pushes and website-commit candidates, and match GitHub users to git authors.
@@ -101,13 +104,14 @@ def fetch(parser, identities, github_repo):
     @param parser: the GitLogsParser of the repository (for verbose output)
     @param identities: {author_name: {email: commit hash}} from get_identities
     @param github_repo: "owner/repo"
+    @param reviews: whether to fetch reviews (STAT-16, the hidden --reviews)
     @returns: a dict with prs, reviews (STAT-16), pushes (to the checked-out
         branch), commits (committed_commits), matches
         ({author_name: (login, tier)}) and github_emails ({login: email})
     @raises GitHubError: if GitHub cannot be read for this repository
     """
     api_calls = 3  # the pull request, contributor and activity lists
-    prs = fetch_pull_requests(github_repo)
+    prs = fetch_pull_requests(github_repo, extended=reviews)
 
     # STAT-14: pushes to the branch that was actually analyzed; a detached
     # HEAD is no branch, so nothing was pushed to it
@@ -161,6 +165,7 @@ def fetch(parser, identities, github_repo):
         "commits": parser.committed_commits(),
         "matches": matches,
         "github_emails": github_emails,
+        "with_reviews": reviews,
     }
 
 
@@ -224,6 +229,7 @@ def tally(parser, rows, data, identities, start, end, branch, events=None):
         end,
         identities,
         data["github_emails"],
+        data.get("with_reviews", False),
     )
 
 
@@ -239,7 +245,7 @@ def combine(parser, rows, identities, github_repo, args):
     @returns: (combined rows, {author_name: (login, tier)})
     @raises GitHubError: if GitHub cannot be read for this repository
     """
-    data = fetch(parser, identities, github_repo)
+    data = fetch(parser, identities, github_repo, args.reviews)
     combined = tally(parser, rows, data, identities, args.start, args.end, args.branch)
     return combined, data["matches"]
 
@@ -293,22 +299,23 @@ def github_rows(parser, rows, repo_url, identities, args):
         result, matches = combine(parser, rows, identities, github_repo, args)
     except GitHubError as exc:
         warn(repo_url, exc)
-        result = unavailable_rows(rows, identities)
+        result = unavailable_rows(rows, identities, args.reviews)
 
     return select(result, args, matches, identities)
 
 
-def unavailable_rows(rows, identities):
+def unavailable_rows(rows, identities, reviews=False):
     """
     Mark the GitHub columns of git rows unavailable (CLI-3), keeping any
     "date" (OUT-7).
     @param rows: git rows
     @param identities: {author_name: {email: commit hash}} from get_identities
+    @param reviews: whether to add the review columns (STAT-16)
     @returns: new rows from unavailable_row
     """
     result = []
     for row in rows:
-        out = unavailable_row(row, identities.get(row["username"], ()))
+        out = unavailable_row(row, identities.get(row["username"], ()), reviews)
         if "date" in row:
             out["date"] = row["date"]
         result.append(out)
@@ -331,10 +338,10 @@ def github_day_rows(parser, repo_url, identities, args):
     try:
         if github_repo is None:
             raise GitHubError("not a github.com repository")
-        data = fetch(parser, identities, github_repo)
+        data = fetch(parser, identities, github_repo, args.reviews)
     except GitHubError as exc:
         warn(repo_url, exc)
-        result = unavailable_rows(parser.day_rows(), identities)
+        result = unavailable_rows(parser.day_rows(), identities, args.reviews)
     else:
         matches = data["matches"]
         days = events_by_day(
@@ -368,5 +375,5 @@ def select(rows, args, matches, identities):
     if args.user:
         rows = [r for r in rows if keep_user(r, args.user, matches, identities)]
     if args.clean:
-        rows = [r for r in rows if any(r[f] for f in ACTIVITY_FIELDS)]
+        rows = [r for r in rows if any(r.get(f) for f in ACTIVITY_FIELDS)]
     return rows

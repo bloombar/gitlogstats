@@ -27,16 +27,15 @@ GITHUB_FIELDNAMES = [
 # STAT-13: the email columns that follow the pull-request columns
 EMAIL_FIELDNAMES = ["git_email", "github_email"]
 
-# STAT-14, STAT-15, STAT-16: the activity columns that follow the email
-# columns. GITHUB_FIELDNAMES counts what happened to a person's own pull
-# requests; these count what a person did (push, commit on the website, review
-# someone else's pull request), so the review columns belong here.
-ACTIVITY_FIELDNAMES = [
-    "pushes_to_default",
-    "web_commits",
-    "reviews_given",
-    "reviews_with_comments",
-]
+# STAT-14, STAT-15: the activity columns that follow the email columns.
+# GITHUB_FIELDNAMES counts what happened to a person's own pull requests;
+# these count what a person did (push, commit on the website).
+ACTIVITY_FIELDNAMES = ["pushes_to_default", "web_commits"]
+
+# STAT-16: reviews given on someone else's pull request, also something a
+# person did, so these follow the activity columns; reported only with the
+# hidden --reviews option, so that --github output keeps its earlier columns
+REVIEW_FIELDNAMES = ["reviews_given", "reviews_with_comments"]
 
 # STAT-16: the review state of a review that was never submitted
 PENDING_REVIEW = "PENDING"
@@ -75,13 +74,20 @@ PULLS_QUERY = (
     "repository(owner:$owner,name:$name){"
     "pullRequests(first:100,after:$endCursor){"
     "pageInfo{hasNextPage endCursor} "
-    "nodes{number headRefName author{login __typename} "
+    "nodes{%(numbers)sauthor{login __typename} "
     "mergedBy{login __typename} "
     "state createdAt mergedAt closedAt baseRefName "
-    "mergeCommit{oid committedDate} "
-    # STAT-16: the first 100 reviews of each pull request (no further pages)
-    "reviews(first:100){nodes{author{login __typename} state submittedAt "
-    "body comments{totalCount}}}}}}}"
+    "mergeCommit{oid committedDate}%(reviews)s}}}}"
+)
+
+# AI-9: each pull request's number and head branch, which only aistats uses
+NUMBERS_SELECTION = "number headRefName "
+
+# STAT-16: the first 100 reviews of each pull request (no further pages),
+# which only --reviews and aistats use
+REVIEWS_SELECTION = (
+    " reviews(first:100){nodes{author{login __typename} state submittedAt "
+    "body comments{totalCount}}}"
 )
 
 # Login given to pull requests whose author's account was deleted
@@ -265,24 +271,40 @@ def _review(node):
     }
 
 
-def fetch_pull_requests(repo):
+def pulls_query(extended=False):
+    """
+    The GraphQL query for a repository's pull requests (STAT-12).
+    @param extended: also ask for each pull request's number, head branch and
+        reviews (AI-9, STAT-16)
+    @returns: the query
+    """
+    if extended:
+        return PULLS_QUERY % {
+            "numbers": NUMBERS_SELECTION,
+            "reviews": REVIEWS_SELECTION,
+        }
+    return PULLS_QUERY % {"numbers": "", "reviews": ""}
+
+
+def fetch_pull_requests(repo, extended=False):
     """
     List every pull request of a repository, in any state.
     @param repo: "owner/repo"
+    @param extended: also fetch what only --reviews and aistats use
     @returns: a list of dicts with login, user_type, state ("open" or
         "closed"), created_at, merged_at, closed_at, base (the base branch
         name), merged_by (a login, or None if not merged or unknown),
-        merge_commit (the hash of the commit that merged it, or None),
-        merge_committed_at (that commit's committer time, or None), number
-        (the pull request number), head (the name of its head branch, or None
-        if that branch's repository was deleted) and reviews (STAT-16: a list
-        of dicts with login, state, submitted_at and substantive, for at most
-        the first 100 reviews; substantive is True when the review has text or
-        an inline comment)
+        merge_commit (the hash of the commit that merged it, or None) and
+        merge_committed_at (that commit's committer time, or None); when
+        extended, also number (the pull request number), head (the name of its
+        head branch, or None if that branch's repository was deleted) and
+        reviews (STAT-16: a list of dicts with login, state, submitted_at and
+        substantive, for at most the first 100 reviews; substantive is True
+        when the review has text or an inline comment)
     @raises GitHubError: if the request fails
     """
     owner, name = repo.split("/", 1)
-    pages = gh_graphql(PULLS_QUERY, {"owner": owner, "name": name})
+    pages = gh_graphql(pulls_query(extended), {"owner": owner, "name": name})
     result = []
     for page in pages:
         repository = (page.get("data") or {}).get("repository")
@@ -291,24 +313,24 @@ def fetch_pull_requests(repo):
         for pull in repository["pullRequests"]["nodes"]:
             author = pull.get("author")
             merge_commit = pull.get("mergeCommit") or {}
-            reviews = ((pull.get("reviews") or {}).get("nodes")) or []
-            result.append(
-                {
-                    "login": _graphql_login(author) or GHOST_LOGIN,
-                    "user_type": author.get("__typename") if author else None,
-                    "state": "open" if pull.get("state") == "OPEN" else "closed",
-                    "created_at": pull.get("createdAt"),
-                    "merged_at": pull.get("mergedAt"),
-                    "closed_at": pull.get("closedAt"),
-                    "base": pull.get("baseRefName"),
-                    "merged_by": _graphql_login(pull.get("mergedBy")),
-                    "merge_commit": merge_commit.get("oid"),
-                    "merge_committed_at": merge_commit.get("committedDate"),
-                    "number": pull.get("number"),
-                    "head": pull.get("headRefName"),
-                    "reviews": [_review(review) for review in reviews],
-                }
-            )
+            entry = {
+                "login": _graphql_login(author) or GHOST_LOGIN,
+                "user_type": author.get("__typename") if author else None,
+                "state": "open" if pull.get("state") == "OPEN" else "closed",
+                "created_at": pull.get("createdAt"),
+                "merged_at": pull.get("mergedAt"),
+                "closed_at": pull.get("closedAt"),
+                "base": pull.get("baseRefName"),
+                "merged_by": _graphql_login(pull.get("mergedBy")),
+                "merge_commit": merge_commit.get("oid"),
+                "merge_committed_at": merge_commit.get("committedDate"),
+            }
+            if extended:
+                entry["number"] = pull.get("number")
+                entry["head"] = pull.get("headRefName")
+                nodes = ((pull.get("reviews") or {}).get("nodes")) or []
+                entry["reviews"] = [_review(review) for review in nodes]
+            result.append(entry)
     return result
 
 

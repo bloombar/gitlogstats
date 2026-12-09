@@ -11,6 +11,7 @@ import unicodedata
 from gitlogstats.git_logs_parser import FIELDNAMES
 from gitlogstats.github import (
     ACTIVITY_FIELDNAMES,
+    REVIEW_FIELDNAMES,
     EMAIL_FIELDNAMES,
     GITHUB_FIELDNAMES,
 )
@@ -45,9 +46,10 @@ GENERIC_LOCAL_PARTS = {
 
 _SUMMED_FIELDS = ["commits", "insertions", "deletions", "files", "merges"]
 _PR_FIELDS = GITHUB_FIELDNAMES[1:]
-# per-GitHub-user counts: pull requests (STAT-8 to 12), pushes (STAT-14) and
-# reviews (STAT-16); web_commits is counted per git author instead (STAT-15)
-_USER_FIELDS = _PR_FIELDS + [f for f in ACTIVITY_FIELDNAMES if f != "web_commits"]
+# per-GitHub-user counts: pull requests (STAT-8 to 12) and pushes (STAT-14),
+# and with reviews also REVIEW_FIELDNAMES (STAT-16); web_commits is counted
+# per git author instead (STAT-15)
+_USER_FIELDS = _PR_FIELDS + ["pushes_to_default"]
 
 
 def login_from_noreply(email):
@@ -186,8 +188,12 @@ def join_emails(emails):
     return "; ".join(unique[key] for key in sorted(unique))
 
 
-def _blank_row(row):
-    """Return a copy of a git row in output column order, GitHub columns unset."""
+def _blank_row(row, reviews=False):
+    """
+    Return a copy of a git row in output column order, GitHub columns unset.
+    @param row: a git row
+    @param reviews: whether to add the review columns (STAT-16)
+    """
     out = {field: row[field] for field in FIELDNAMES}
     out["github_username"] = ""
     for field in _PR_FIELDS:
@@ -196,13 +202,22 @@ def _blank_row(row):
     out["github_email"] = ""
     out["pushes_to_default"] = 0
     out["web_commits"] = row.get("web_commits", 0)  # STAT-15
-    out["reviews_given"] = 0  # STAT-16
-    out["reviews_with_comments"] = 0
+    if reviews:
+        for field in REVIEW_FIELDNAMES:  # STAT-16
+            out[field] = 0
     return out
 
 
 def consolidate(
-    rows, matches, pr_counts, repository, start, end, identities, github_emails
+    rows,
+    matches,
+    pr_counts,
+    repository,
+    start,
+    end,
+    identities,
+    github_emails,
+    reviews=False,
 ):
     """
     Merge git rows that belong to one GitHub user and add their GitHub counts.
@@ -221,9 +236,12 @@ def consolidate(
     @param end: end date kept for GitHub-only rows.
     @param identities: {author_name: emails} (STAT-13); for git_email.
     @param github_emails: {login: public profile email or None} (STAT-13).
+    @param reviews: whether to add the review columns (STAT-16).
     @returns: new rows with keys FIELDNAMES + GITHUB_FIELDNAMES +
-        EMAIL_FIELDNAMES + ACTIVITY_FIELDNAMES.
+        EMAIL_FIELDNAMES + ACTIVITY_FIELDNAMES, then REVIEW_FIELDNAMES if
+        reviews.
     """
+    user_fields = _USER_FIELDS + (REVIEW_FIELDNAMES if reviews else [])
     counts = {login.casefold(): value for login, value in pr_counts.items()}
     profile_emails = {login.casefold(): e for login, e in github_emails.items()}
 
@@ -246,7 +264,7 @@ def consolidate(
     def with_counts(out, login):
         out["github_username"] = login
         found = counts.get(login.casefold(), {})
-        for field in _USER_FIELDS:
+        for field in user_fields:
             out[field] = found.get(field, 0)
         out["github_email"] = profile_emails.get(login.casefold()) or ""
         return out
@@ -254,13 +272,13 @@ def consolidate(
     result = []
     for kind, item in slots:
         if kind == "row":
-            out = _blank_row(item)
+            out = _blank_row(item, reviews)
             out["git_email"] = join_emails(identities.get(item["username"], ()))
             result.append(out)
             continue
         members = groups[item]
         best = min(members, key=lambda r: (-r["commits"], r["username"]))
-        out = _blank_row(members[0])
+        out = _blank_row(members[0], reviews)
         out["username"] = best["username"]
         for field in _SUMMED_FIELDS:
             out[field] = sum(member[field] for member in members)
@@ -276,23 +294,25 @@ def consolidate(
     for login in sorted(pr_counts, key=str.casefold):
         if login.casefold() in groups:
             continue
-        out = _blank_row({field: 0 for field in FIELDNAMES})
+        out = _blank_row({field: 0 for field in FIELDNAMES}, reviews)
         out.update({"username": "", "repository": repository})
         out.update({"start_date": start, "end_date": end})
         result.append(with_counts(out, login))
     return result
 
 
-def unavailable_row(row, emails=()):
+def unavailable_row(row, emails=(), reviews=False):
     """
     Copy a git row with the GitHub columns marked unavailable (CLI-3). The
     git_email column is still filled in (STAT-13).
     @param row: a git row.
     @param emails: the author emails of the row's git identity.
+    @param reviews: whether to add the review columns (STAT-16).
     @returns: a new row whose GitHub columns are None, except git_email.
     """
     out = {field: row[field] for field in FIELDNAMES}
-    for field in GITHUB_FIELDNAMES + EMAIL_FIELDNAMES + ACTIVITY_FIELDNAMES:
+    fields = GITHUB_FIELDNAMES + EMAIL_FIELDNAMES + ACTIVITY_FIELDNAMES
+    for field in fields + (REVIEW_FIELDNAMES if reviews else []):
         out[field] = None
     out["git_email"] = join_emails(emails)
     return out

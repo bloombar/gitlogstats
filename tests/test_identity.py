@@ -455,10 +455,19 @@ def test_consolidate_adds_review_counts_and_zero_for_the_rest():
         "ann-gh": {"reviews_given": 3, "reviews_with_comments": 2},
         "eve": {"reviews_given": 1, "reviews_with_comments": 0},
     }
-    out = consolidate(rows, {"Ann": ("ann-gh", "x")}, counts, "r", "s", "e", {}, {})
+    matches = {"Ann": ("ann-gh", "x")}
+    out = consolidate(rows, matches, counts, "r", "s", "e", {}, {}, reviews=True)
     by_name = {row["username"] or row["github_username"]: row for row in out}
     pairs = {
         n: (r["reviews_given"], r["reviews_with_comments"]) for n, r in by_name.items()
     }
     assert pairs == {"Ann": (3, 2), "Bob": (0, 0), "eve": (1, 0)}
     assert list(by_name["eve"])[-2:] == ["reviews_given", "reviews_with_comments"]
+
+
+def test_consolidate_leaves_out_review_counts_unless_asked():
+    counts = {"ann-gh": {"reviews_given": 3}}
+    out = consolidate([git_row("Ann", 2)], {}, counts, "r", "s", "e", {}, {})
+    assert all("reviews_given" not in row for row in out)
+    (row,) = [unavailable_row(git_row("Ann", 2), reviews=True)]
+    assert (row["reviews_given"], row["reviews_with_comments"]) == (None, None)

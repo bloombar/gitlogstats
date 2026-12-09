@@ -11,6 +11,7 @@ from gitlogstats.github import (
     ACTIVITY_FIELDNAMES,
     EMAIL_FIELDNAMES,
     GITHUB_FIELDNAMES,
+    REVIEW_FIELDNAMES,
 )
 from gitlogstats.identity import join_emails
 
@@ -26,30 +27,32 @@ GIT_COUNTS = FIELDNAMES[4:]
 PR_COUNTS = GITHUB_FIELDNAMES[1:]
 
 # every count; a row with any of them non-zero is active, as for -c (FILT-4)
-ALL_COUNTS = GIT_COUNTS + PR_COUNTS + ACTIVITY_FIELDNAMES
+ALL_COUNTS = GIT_COUNTS + PR_COUNTS + ACTIVITY_FIELDNAMES + REVIEW_FIELDNAMES
 
 
-def fieldnames(mode, github):
+def fieldnames(mode, github, reviews=False):
     """
     The output columns of an aggregated table, in order.
     @param mode: DEVELOPER, REPOSITORY or DAY
     @param github: whether the GitHub columns are reported (--github)
+    @param reviews: whether the review columns are reported (STAT-16)
     @returns: a list of column names
     """
+    activity = ACTIVITY_FIELDNAMES + (REVIEW_FIELDNAMES if reviews else [])
     dates = ["start_date", "end_date"]
     if mode == DEVELOPER:
         columns = ["username"] + dates + GIT_COUNTS + ["repositories"]
         if github:
             columns += ["github_username"] + PR_COUNTS + EMAIL_FIELDNAMES
-            columns += ACTIVITY_FIELDNAMES
+            columns += activity
     elif mode == DAY:
         columns = ["date"] + GIT_COUNTS + ["repositories", "contributors"]
         if github:
-            columns += PR_COUNTS + ACTIVITY_FIELDNAMES
+            columns += PR_COUNTS + activity
     else:
         columns = ["repository"] + dates + GIT_COUNTS + ["contributors"]
         if github:
-            columns += PR_COUNTS + ACTIVITY_FIELDNAMES
+            columns += PR_COUNTS + activity
     return columns
 
 
@@ -157,7 +160,7 @@ def combine(rows, columns):
     return out
 
 
-def aggregate(rows, mode, github):
+def aggregate(rows, mode, github, reviews=False):
     """
     Combine result rows into one row per developer, repository or day. Rows
     are sorted by username (or GitHub username, for a developer with no git
@@ -167,6 +170,7 @@ def aggregate(rows, mode, github):
         mode, rows for single days, each with a "date" key
     @param mode: DEVELOPER, REPOSITORY or DAY
     @param github: whether the rows carry the GitHub columns (--github)
+    @param reviews: whether to report the review columns (STAT-16)
     @returns: the aggregated rows, sorted
     """
     groups = {}
@@ -180,7 +184,7 @@ def aggregate(rows, mode, github):
         else:
             continue
         groups.setdefault(key, []).append(row)
-    columns = fieldnames(mode, github)
+    columns = fieldnames(mode, github, reviews)
     combined = [combine(group, columns) for group in groups.values()]
 
     def sort_key(row):

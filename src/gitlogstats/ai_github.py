@@ -140,7 +140,7 @@ def fetch(repo_dir, sessions, github_repo, log):
     @returns: a GitHubData
     @raises GitHubError: if GitHub cannot be read for this repository
     """
-    prs = fetch_pull_requests(github_repo)
+    prs = fetch_pull_requests(github_repo, extended=True)
     profiles, api_calls = candidate_profiles(github_repo, prs)
     api_calls += 2  # the pull request and contributor lists
     # a deleted account or an app is never a student

@@ -276,10 +276,14 @@ def test_fetch_pull_requests_fields(tmp_path, monkeypatch):
         "merged_by": "alice-dev",
         "merge_commit": "abc123",
         "merge_committed_at": "2026-03-03T09:59:55Z",
-        "number": 7,  # STAT-16
-        "head": "feat/login",
-        "reviews": [],
     }
+    # extended, also number, head and reviews (AI-9, STAT-16)
+    prs = fetch_pull_requests(REPO, extended=True)
+    assert (prs[0]["number"], prs[0]["head"], prs[0]["reviews"]) == (
+        7,
+        "feat/login",
+        [],
+    )
     # a pull request with no number, head or reviews in the response
     assert (prs[1]["number"], prs[1]["head"], prs[1]["reviews"]) == (None, None, [])
     assert prs[1]["merge_commit"] is None and prs[1]["merge_committed_at"] is None
@@ -891,7 +895,7 @@ def test_fetch_pull_requests_reads_reviews(tmp_path, monkeypatch):
         }
     ]
     install_fake_gh(tmp_path, monkeypatch, {GRAPHQL: {"graphql_pages": [nodes]}})
-    (found,) = fetch_pull_requests(REPO)
+    (found,) = fetch_pull_requests(REPO, extended=True)
     assert (found["number"], found["head"]) == (12, "feat/x")
     assert [(r["login"], r["state"], r["substantive"]) for r in found["reviews"]] == [
         ("bo", "APPROVED", False),
@@ -904,10 +908,17 @@ def test_fetch_pull_requests_reads_reviews(tmp_path, monkeypatch):
 
 
 def test_reviews_query_asks_for_the_review_fields_in_the_same_request():
-    query = github.PULLS_QUERY
+    query = github.pulls_query(extended=True)
     assert "number headRefName" in query
     assert "reviews(first:100)" in query
     assert "submittedAt" in query and "comments{totalCount}" in query
+    assert query.count("{") == query.count("}")
+
+
+def test_default_query_asks_only_for_the_original_fields():
+    query = github.pulls_query()
+    assert "headRefName" not in query and "reviews" not in query
+    assert query.endswith("mergeCommit{oid committedDate}}}}}")
 
 
 def test_reviews_on_skips_pending_own_and_other_branches():
