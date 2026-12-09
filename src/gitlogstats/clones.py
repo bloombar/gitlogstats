@@ -158,3 +158,32 @@ def remove_clones(repos_dir, clone_dirs, verbose=False):
         return
     if verbose:
         print(f"gitlogstats: deleted {repos_dir}", file=sys.stderr)
+
+
+def clone_or_fetch(repos_dir, repo_url, name):
+    """
+    AI-1, REPO-3: make sure repos_dir holds an up-to-date clone of a repository
+    without checking any branch out, so that every branch on the remote can be
+    read: clone it, or fetch into the clone a previous run made.
+    @param repos_dir: the folder that holds the clones; the URL is resolved
+        from it, as for gitlogstats
+    @param repo_url: the repository as given on the command line
+    @param name: the repository's name, as git clone names its folder
+    @returns: the clone's path
+    @raises subprocess.CalledProcessError: if git fails
+    """
+    repo_dir, cloned = clone_dir_for(repos_dir, name, repo_url)
+    if cloned:
+        subprocess.run(
+            ["git", "-C", repo_dir, "fetch", "--prune", "origin"],
+            capture_output=True,
+            check=True,
+        )
+    else:
+        subprocess.run(
+            ["git", "clone", repo_url, repo_dir],
+            cwd=repos_dir,
+            capture_output=True,
+            check=True,
+        )
+    return repo_dir

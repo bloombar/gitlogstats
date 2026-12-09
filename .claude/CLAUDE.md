@@ -58,7 +58,7 @@ The specification is in `docs/SPEC.md`. It describes what the tool does today an
 The project-board scripts (`scripts/board`) parse `docs/SPEC.md`, so keep these formats when editing it:
 
 - **Sections are `### <N>. <Title>` headings** (e.g. `### 2. Contribution Statistics`); they label a requirement's section.
-- **Requirements are `#### <ID> <Title>` subheadings** — `<ID>` is `FAMILY-N` (uppercase family letters, hyphen, number; e.g. `STAT-5`, `REPO-2`). The prose beneath the heading, up to the next heading, becomes the issue body. Families: `REPO`, `STAT`, `FILT`, `OUT`, `CLI`, `PKG` (labels in `scripts/board/config.mjs`).
+- **Requirements are `#### <ID> <Title>` subheadings** — `<ID>` is `FAMILY-N` (uppercase family letters, hyphen, number; e.g. `STAT-5`, `REPO-2`). The prose beneath the heading, up to the next heading, becomes the issue body. Families: `REPO`, `STAT`, `FILT`, `OUT`, `CLI`, `PKG`, `AI` (labels in `scripts/board/config.mjs`).
 - **Each requirement has a `**Status:** <status>` line**, one of `Todo`, `In Progress`, `Done`. An unknown status fails `board:derive`.
 - **Future Work items are `-` bullets** under `### <N>. Future Work`; they become phase-2 issues keyed by a slug of their first words, so rewording a bullet's start re-keys it.
 - **Never change an existing ID** — it keys the issue; renaming or renumbering orphans the old issue and creates a new one.
