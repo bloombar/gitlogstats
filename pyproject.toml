@@ -41,3 +41,4 @@ show_missing = true
 
 [project.scripts]
 gitlogstats = "gitlogstats.__main__:main"
+aistats = "gitlogstats.ai_main:main"

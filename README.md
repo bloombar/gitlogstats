@@ -16,6 +16,8 @@ With `--github`, it also reports each developer's GitHub **pull requests** opene
 
 The results can be formatted as `csv`, `json`, or `markdown`.
 
+The companion command `aistats` reports how engaged each developer was in supervising AI coding agents, from the session transcripts saved in their repositories (see [AI agent engagement](#ai-agent-engagement-aistats)).
+
 ## Install
 
 `gitlogstats` can be installed with a package manager such as `pip`
@@ -306,6 +308,54 @@ gitlogstats -u bloombar -s 11/15/2021 -e 12/15/2021 -rf repos.txt -f json
 ### Debugging
 
 Use `-v` to print debugging information. It is written to standard error, so the results on standard output can still be redirected to a file or piped to another program.
+
+## AI agent engagement: `aistats`
+
+Installing `gitlogstats` also installs `aistats`, a second command for courses in which students build their project with AI coding agents (Claude Code, GitHub Copilot agent mode in VS Code, OpenAI Codex CLI) and are graded on how well they supervise them. A hook in each student's repository saves a copy of every agent session's transcript under `ai/transcripts/<git username>/<tool>/<session id>--<branch>.jsonl`, with a `.meta.json` file beside it that records the tool, the session id and the student's git name and email. Students commit and push these files. `aistats` reads them and prints counts in the same CSV, JSON or Markdown shape as `gitlogstats`, so the same scoring notebook can use them.
+
+```
+aistats -r https://github.com/owner/student-project.git -s 09/01/2029 -e 12/15/2029
+aistats -rf repos.txt -a developer -f json
+aistats -rf repos.txt -a session -c
+```
+
+It clones repositories the same way (`-r` or `-rf`, the `repos/` folder, `--clobber`) and reads the transcripts from **every branch pushed to the remote**, without checking any branch out. A session saved on several branches is counted once, using its most recently saved copy. `-b BRANCH` reads one branch only, `-u` selects one developer by exact git username or email, `-c` removes rows with no human messages, `-f` picks the format and `-v` reports on standard error which files were read, which duplicates were dropped and which files were skipped and why (for example, no readable `.meta.json`). Only events inside `-s`/`-e` (local time, with the optional times of day of `gitlogstats`) are counted.
+
+The default output has one row per developer per repository, with these columns:
+
+| Column | Meaning |
+| --- | --- |
+| `repository`, `username`, `email` | the repository (`owner/name`), and the developer's git username and email from the meta files; sessions are grouped by exact username across tools |
+| `github_username` | empty for now (GitHub users are not matched yet); the column is there for the scoring notebook |
+| `sessions` | sessions with at least one human message in the date range |
+| `active_days` | distinct local days with at least one human message |
+| `human_messages`, `human_words` | prompts typed by the human, and the words in them |
+| `interruptions` | times the human stopped the agent mid-turn |
+| `rejections` | tool calls the human refused |
+| `manual_approvals` | tool calls a human approved when asked (not those the settings approve automatically) |
+| `tool_calls` | tool calls made by the agents, subagents included |
+| `agent_breaches` | shell commands the agents ran that break the course's git conventions: `git push` with `--force`, `-f` or `--force-with-lease`; `git rebase`; `--no-verify` on any git command, or `git commit -n`; setting `core.hooksPath`; and `git push <remote> main` or `master`. They count whether or not they succeeded |
+
+`-a developer` gives one row per developer summed over all repositories (`repository` becomes `repositories`, the number of repositories with activity; a day worked in several repositories counts once in `active_days`). `-a session` gives one row per session, with `repository, username, email, tool, session_id, branches, first_activity, last_activity` and the counts, to help an instructor choose which transcripts to read.
+
+### What each tool records
+
+Not every tool records every metric, and a metric a tool does not record counts as 0, so **comparing students who use different tools is not fair**:
+
+| Tool | Human messages | Interruptions | Rejections and manual approvals | Tool calls and breaches |
+| --- | --- | --- | --- | --- |
+| Claude Code | yes | yes | yes | yes |
+| GitHub Copilot (VS Code) | yes | inferred: a turn that never ends, other than the last one | not recorded (0) | yes |
+| OpenAI Codex CLI (**experimental**) | yes | yes | not recorded (0) | yes |
+
+The Codex parser was written from the OpenAI Codex source code, not from real transcripts, and has not been checked against real sessions.
+
+### Limitations
+
+- The counts measure **activity, not quality**. A long, careful prompt and a padded one both add to `human_messages` and `human_words`; read the transcripts of the sessions the table points you to (`-a session`) before grading.
+- Transcripts are saved by a hook that students run and commit, so a student can omit sessions. The hook also shortens text values longer than 4000 characters, so the words of a very long prompt are understated.
+- A student is identified by the git user name in the meta file, matched exactly. A session whose folder name differs from its meta file's user name (for example a teammate's file committed by mistake) is credited to the meta file's user and reported with `-v`.
+- `agent_breaches` read the command text only, conservatively: a command built by a script, or run through `$(...)`, is not seen.
 
 ## How statistics are counted
 

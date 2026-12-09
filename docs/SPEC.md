@@ -8,7 +8,7 @@ This document describes what the tool does today and what is planned. Each requi
 
 - **Users:** instructors, team leads and developers who run the tool in a terminal against public (or locally accessible) repositories, typically a batch of student or team repositories.
 - **Input:** one repository URL, or a text file listing many.
-- **Output:** one row per contributor per repository with commits, lines inserted, lines deleted and files changed — as CSV, JSON or a Markdown table, written to standard output.
+- **Output:** one row per contributor per repository with commits, lines inserted, lines deleted and files changed — as CSV, JSON or a Markdown table, written to standard output. A second command, `aistats` (section 7), reports engagement with AI coding agents from transcripts saved in the repositories.
 - **Platform:** Python 3.7+, with `git` installed and on the `PATH`. Distributed on PyPI as `gitlogstats`.
 
 ## 2. Requirements
@@ -323,7 +323,67 @@ The CI workflow runs the Python test suite (`pytest`) on every pull request into
 
 **Status:** Done
 
-### 7. Future Work
+### 7. AI Agent Engagement
+
+`aistats` is a second command, installed with `gitlogstats`, for courses in which students build their project with AI coding agents (Claude Code, GitHub Copilot agent mode in VS Code, OpenAI Codex CLI) and are graded on how well they supervise them. A hook in each student's repository saves a copy of every agent session's transcript under `ai/transcripts/`, and students commit and push it. `aistats` turns those transcripts into per-student counts in the same table shapes as `gitlogstats`, so the same scoring tools can use them. The counts measure activity, not the quality of supervision.
+
+#### AI-1 Read saved transcripts from repositories
+
+`aistats` clones the repositories given with `-r` or `-rf` into the `repos/` folder, reuses and updates earlier clones, and deletes them with `--clobber`, exactly as `gitlogstats` does (REPO-1, REPO-2, REPO-3, REPO-5, REPO-6). It then reads the saved transcripts from **every branch pushed to the remote** (`refs/remotes/origin/*`), not only the default branch; `-b BRANCH` restricts the reading to one branch, and a branch that is not on the remote is an error. Files are read with git itself, at any depth under `ai/transcripts/` (the hook saves them as `ai/transcripts/<git username>/<tool>/<session id>--<branch>.jsonl`), and no branch is checked out. Each transcript has a `.meta.json` beside it, which is authoritative: it gives the tool, the session id and the student's git identity (`git_user_name`, `git_user_email`), whatever the folder is called. A transcript without a readable meta file, or with an unknown tool, is skipped; a line that is not JSON is skipped; neither stops the run. With `-v`, `aistats` reports on standard error each repository and file read, each duplicate dropped (AI-7), each file skipped and why, and each file whose student folder does not match its meta file's git user name (for example a student who committed a teammate's file), which is credited to the user in its meta file. A repository that cannot be cloned or updated is reported on standard error, without any credentials in its URL, and the run goes on with the others and ends with exit status 1.
+
+**Status:** Done
+
+#### AI-2 Claude Code transcripts
+
+Claude Code transcripts are JSONL records with a `type`, a `timestamp`, `isSidechain` (true for a subagent) and `isMeta`. A **human message** is a `user` record that is not a subagent's, not `isMeta`, holds no tool result, and whose text, after removing `<system-reminder>` spans, is not empty and does not start with `<task-notification>`, `<local-command-stdout>`, `<local-command-caveat>`, `[Request interrupted by user`, `This session is being continued from a previous conversation` or `Stop hook feedback:`. A slash command is one human message whose words are those of its `<command-args>`. A prompt typed while the agent was busy (an `attachment` record with `queued_command` and `commandMode` `prompt`, at the attachment's own time) is a human message too, but a queued `task-notification` is not. An **interruption** is a user record that is not `isMeta` and starts with `[Request interrupted by user`. A **rejection** is a tool result saying `The user doesn't want to proceed with this tool use`, or a `permissionDecision` of `reject` from a source starting with `user`; each tool call counts once whichever signal shows it. A **manual approval** is a `permissionDecision` of `accept` whose source starts with `user` and whose `reasonType` is not `rule` (`config` means the settings approved it automatically, and `reasonType` `rule` that a saved rule, such as an earlier "always allow", did; a refusal is likewise counted only when not by a rule). A **tool call** is each `tool_use` block of an assistant record, subagents included, counted once per tool call id; shell commands (AI-6) are those of the `Bash` tool.
+
+**Status:** Done
+
+#### AI-3 GitHub Copilot transcripts
+
+GitHub Copilot agent mode in VS Code writes an event stream of records `{type, data, id, parentId, timestamp}`. A **human message** is a `user.message` whose `data.content` is not blank. A **tool call** is a `tool.execution_start`; shell commands (AI-6) are those of `run_in_terminal`, whose arguments may be an object or JSON text. The transcript does not say when a person stopped the agent, so an **interruption** is an inference: an `assistant.turn_start` whose turn never gets an `assistant.turn_end`, other than the last turn of the transcript, which may still have been running when it was saved. Rejections and manual approvals are not recorded, so they are 0.
+
+**Status:** Done
+
+#### AI-4 OpenAI Codex transcripts (experimental)
+
+**Experimental:** this parser was written from the OpenAI Codex source (`codex-rs/protocol` and `codex-rs/rollout`), not from sample transcripts, and has not been checked against real sessions. A Codex rollout is JSONL of `{timestamp, type, payload}`. A **human message** is an `event_msg` of type `user_message`, or an `item_completed` event whose item is a user message; only when a file has neither are the model's `response_item` messages of role `user` read instead, leaving out injected context (`<environment_context>`, `<user_instructions>`, `<permissions instructions>`, `# AGENTS.md instructions`, `<user_shell_command>`); the two forms are never both counted. An **interruption** is a `turn_aborted` event with reason `interrupted`. A **tool call** is a `response_item` of type `function_call`, `custom_tool_call` or `local_shell_call`; shell commands (AI-6) are those of the shell functions (`shell`, `exec_command`, `shell_command`, `container.exec`) and of `local_shell_call`. Approval events are not saved, so rejections and manual approvals are 0. Records of an unknown shape are skipped.
+
+**Status:** Done
+
+#### AI-5 Engagement statistics
+
+For each developer, `aistats` reports `sessions` (sessions with at least one human message in the date range), `active_days` (distinct local days with a human message), `human_messages`, `human_words` (whitespace-separated words in them), `interruptions` (times the human stopped the agent mid-turn), `rejections` (tool calls the human refused), `manual_approvals` (tool calls a human approved when asked), `tool_calls` (tool calls by the agents, subagents included) and `agent_breaches` (AI-6). Only events whose timestamp is in the `-s/--start` to `-e/--end` range count, with the same inclusive local-time meaning as FILT-1 and FILT-9 (timestamps are stored in UTC and converted to the local time zone, as `git log` does). A developer is the git user name in the meta files, matched exactly, across all tools and branches. Where a tool does not record a metric the count is 0, so the metrics are **not equally available** across tools, which makes comparing students who use different tools unfair:
+
+| Tool | human messages | interruptions | rejections, manual approvals | tool calls | breaches |
+| --- | --- | --- | --- | --- | --- |
+| Claude Code | recorded | recorded | recorded | recorded | recorded |
+| GitHub Copilot | recorded | inferred from unfinished turns | not recorded (0) | recorded | recorded |
+| OpenAI Codex (experimental) | recorded | recorded | not recorded (0) | recorded | recorded |
+
+Counts measure how much a student did, not how well. Messages can be padded and a long prompt is not a good one.
+
+**Status:** Done
+
+#### AI-6 Agent convention breaches
+
+`agent_breaches` counts the shell commands the agents ran that break the course's git conventions, whether or not the command succeeded: `git push` with `--force`, `-f` (also in a cluster such as `-fu`), `--force-with-lease` or a `+` refspec; `git rebase`; any git command with `--no-verify`, and `git commit` with `-n` (also in a cluster such as `-an`, but not as the value of `-m`); `git config` that sets `core.hooksPath` (reading or unsetting it is not a breach), also `git -c core.hooksPath=...`; and `git push <remote> main` or `master` (also `HEAD:main` and `refs/heads/main`). A command is split into its simple commands at `&&`, `||`, `;`, `|`, `&` and line breaks outside quotes (using `shlex`), and each is checked on its own, after any `NAME=value` assignments, wrappers such as `sudo` or `env`, and a `bash -c "..."` script; text that only mentions git, such as `echo "git push -f"`, is not a breach. A command counts once however many of its parts break the conventions.
+
+**Status:** Done
+
+#### AI-7 One count per session
+
+The same session is saved on every branch it is used on, one file per branch, so the same session id can appear in several files. `aistats` keeps one copy per tool and session id: the one with the latest `last_saved` in its meta file, and among those saved at the same time the one with the most records. The other copies are not read. A session's `branches` (in `-a session`) are all the branches its meta files list.
+
+**Status:** Done
+
+#### AI-8 The aistats command
+
+`aistats` is a console command installed with `gitlogstats` (`aistats --help`). It takes `-r/--repository` or `-rf/--repofile` (one is required), `-s/-e` (defaults as for `gitlogstats`: a year ago to today), `-u USER` (a git user name or email, matched exactly), `-b BRANCH` (AI-1), `-f csv|json|markdown`, `-c` (leave out rows with no human messages; applied to each repository's rows before they are combined), `-a developer|session`, `-v` (AI-1) and `--clobber`. The default output has one row per developer per repository, with the columns `repository` (the owner/name label of OUT-8), `username`, `email` (the git emails of the developer's sessions, joined as in STAT-13), `github_username` (empty; matching GitHub users is not done yet), then the counts of AI-5 in the order `sessions, active_days, human_messages, human_words, interruptions, rejections, manual_approvals, tool_calls, agent_breaches`. A developer with transcripts but nothing in the date range has a row of zeros. `-a developer` gives one row per developer summed over the repositories, with the repository column replaced by `repositories` (the number of repositories with any count), as OUT-6 does; `active_days` counts a day once even when the developer worked in several repositories. `-a session` gives one row per session, for choosing which transcripts to read, with `repository, username, email, tool, session_id, branches, first_activity, last_activity` (times of the session's first and last records, as `mm/dd/yyyy HH:MM:SS` local time, whatever the date range) and the counts except `sessions`. The output has the columns that `docs/examples/score-developers.ipynb` needs (`username`, `github_username`, `repository`).
+
+**Status:** Done
+
+### 8. Future Work
 
 - **Author-date filtering** — offer filtering by author date, so rebased or cherry-picked work is credited to when it was written rather than when it was last committed.
 - **Contributor aliases** — let users merge several names or emails into one contributor from the command line, for repositories without a `.mailmap`.
