@@ -1,0 +1,49 @@
+{
+  "EXCLUDE_DEVELOPERS": ["bloombar"],
+  "COMBINED_METRICS": {
+    "prs_closed": ["prs_merged", "prs_closed_unmerged"]
+  },
+  "CAPS": {
+    "sessions": 6,
+    "active_days": 5,
+    "human_messages": 40,
+    "human_words": 1500,
+    "interruptions": 3,
+    "prs_opened": 3,
+    "prs_closed": 3,
+    "reviews_given": 3,
+    "reviews_with_comments": 2
+  },
+  "PENALTIES": {
+    "prs_self_merged": { "max_penalty": 5, "full_at": 3 },
+    "pushes_to_default": { "max_penalty": 5, "full_at": 3 },
+    "web_commits": { "max_penalty": 5, "full_at": 3 },
+    "agent_breaches": { "max_penalty": 5, "full_at": 3 },
+    "prs_without_transcript": { "allowed": 1, "max_penalty": 5, "full_at": 3 },
+    "unsupervised_prs": { "max_penalty": 5, "full_at": 3 }
+  },
+  "METRIC_LABELS": {
+    "sessions": "AI agent sessions",
+    "active_days": "days you worked with an AI agent",
+    "human_messages": "messages you wrote to the agent",
+    "human_words": "words you wrote to the agent",
+    "interruptions": "times you stopped the agent to correct it",
+    "prs_opened": "pull requests opened",
+    "prs_closed": "pull requests merged or closed",
+    "reviews_given": "reviews of teammates' pull requests",
+    "reviews_with_comments": "reviews with written feedback"
+  },
+  "PENALTY_LABELS": {
+    "prs_self_merged": "merging your own pull request without a review",
+    "pushes_to_default": "pushing directly to the main branch instead of using a pull request",
+    "web_commits": "committing through the GitHub website instead of git",
+    "agent_breaches": "letting your AI agent run git commands that break the course rules (force pushes, rebases, skipping hooks, pushing to main)",
+    "prs_without_transcript": "pull requests with no saved AI transcript",
+    "unsupervised_prs": "pull requests where you gave the AI agent too little direction"
+  },
+  "PENALTY_UNITS": {
+    "agent_breaches": "command",
+    "prs_without_transcript": "pull request",
+    "unsupervised_prs": "pull request"
+  }
+}
