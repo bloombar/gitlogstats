@@ -515,12 +515,12 @@
         },
         "gitlogstats": {
             "hashes": [
-                "sha256:18f1a25a8605644f66b9dbb0cade952dcfee40a9501347913ea698a72a0e9b1e",
-                "sha256:93cce8796ee055c969428aa15c28e8696a4bca4e2c57ee76675f85679c40b24e"
+                "sha256:5e638c29ae776c0deaf8a97195ebb0b449a36cade57fa11d1a21a53cf94b05f4",
+                "sha256:d549c2b7d403e99e6c2c873864c67cef3bd37b61aa325563afe2bd004763a5ff"
             ],
             "index": "pypi",
             "markers": "python_version >= '3.7'",
-            "version": "==1.12.0"
+            "version": "==1.13.0"
         },
         "h11": {
             "hashes": [
