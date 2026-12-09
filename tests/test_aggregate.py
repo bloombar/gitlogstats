@@ -52,6 +52,8 @@ def github_row(username, repository, login="", git_email="", github_email="", **
     row["github_email"] = github_email
     row["pushes_to_default"] = n.pop("pushes_to_default", 0)
     row["web_commits"] = n.pop("web_commits", 0)
+    row["reviews_given"] = n.pop("reviews_given", 0)
+    row["reviews_with_comments"] = n.pop("reviews_with_comments", 0)
     assert not n
     return row
 
@@ -453,3 +455,35 @@ class TestByDay:
 @pytest.mark.parametrize("mode", [DEVELOPER, REPOSITORY, DAY])
 def test_no_rows(mode):
     assert aggregate([], mode, True) == []
+
+
+class TestReviewColumns:
+    """STAT-16: the review counts are summed like every other count."""
+
+    def rows(self):
+        return [
+            github_row(
+                "eve", "one", login="eve", reviews_given=2, reviews_with_comments=1
+            ),
+            github_row(
+                "eve", "two", login="eve", reviews_given=3, reviews_with_comments=3
+            ),
+        ]
+
+    @pytest.mark.parametrize("mode", [DEVELOPER, REPOSITORY, DAY])
+    def test_columns_are_present_in_every_mode(self, mode):
+        columns = fieldnames(mode, True)
+        assert columns[-2:] == ["reviews_given", "reviews_with_comments"]
+        assert "reviews_given" not in fieldnames(mode, False)
+
+    def test_developer_sums_both_columns(self):
+        (row,) = aggregate(self.rows(), DEVELOPER, True)
+        assert (row["reviews_given"], row["reviews_with_comments"]) == (5, 4)
+        (row,) = aggregate([unavailable("eve", "three")], DEVELOPER, True)
+        assert (row["reviews_given"], row["reviews_with_comments"]) == (None, None)
+
+    def test_a_review_alone_makes_a_row_active(self):
+        rows = [github_row("", "one", login="eve", commits=0, reviews_given=1)]
+        rows[0]["date"] = "03/01/2024"
+        (row,) = aggregate(rows, DAY, True)
+        assert (row["reviews_given"], row["contributors"]) == (1, 1)

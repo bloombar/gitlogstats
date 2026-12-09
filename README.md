@@ -16,6 +16,8 @@ With `--github`, it also reports each developer's GitHub **pull requests** opene
 
 The results can be formatted as `csv`, `json`, or `markdown`.
 
+The companion command `aistats` reports how engaged each developer was in supervising AI coding agents, from the session transcripts saved in their repositories (see [AI agent engagement](#ai-agent-engagement-aistats)).
+
 ## Install
 
 `gitlogstats` can be installed with a package manager such as `pip`
@@ -249,6 +251,8 @@ Add `--github` to also report each contributor's pull requests, pushes, website 
 | `github_email`        | the public email on the matched GitHub profile; empty when the profile has none (GitHub does not reveal private emails) or no account matched |
 | `pushes_to_default`   | times they pushed directly to the analyzed branch (the default branch, or the `-b` branch) in the date range; each push counts once however many commits it carries. Pull request merges, merge-queue merges and creating or deleting branches are not pushes |
 | `web_commits`         | their commits counted in `commits` that were made on GitHub's website (committer `GitHub <noreply@github.com>`), such as editing, creating, deleting or uploading a file in the browser; never more than `commits`. The commit GitHub makes when it squash- or rebase-merges a pull request is not counted |
+| `reviews_given`       | reviews they submitted in the date range (by submission time) on pull requests written by someone else, whatever the review's verdict (approved, changes requested, commented or dismissed). Reviews not yet submitted (pending) and reviews of their own pull requests are not counted |
+| `reviews_with_comments` | the part of `reviews_given` that says something: the review has text, or at least one inline comment on the code. A bare approval with no text is counted in `reviews_given` only; never more than `reviews_given` |
 
 ```
 gitlogstats -r https://github.com/bloombar/gitlogstats.git --github
@@ -265,6 +269,8 @@ gitlogstats: --github needs the GitHub CLI (gh) to be signed in. Run 'gh auth lo
 
 **Limits of pushes and website commits.** Pushes come from GitHub's repository activity record, which starts in September 2023: earlier pushes are not counted, however old the date range. A file edited on the website directly on the analyzed branch is recorded by GitHub as a push too, so it counts in both `pushes_to_default` and `web_commits`. Reading it works for any public repository you can see; for a private one you need access to it, and if GitHub refuses, the repository's GitHub columns are empty with the reason on standard error, as above. A push is credited to the GitHub user who pushed it, so a person who only pushes (and has no commits or pull requests in the range) still gets a row of their own. Pushes made while a tag or commit (not a branch) is checked out with `-b` are not counted. Website commits are recognised by GitHub being the committer, so commits made through GitHub's API, for example in the `github.dev` editor, are counted as website commits too, and so is the first commit GitHub creates when a repository is created on the website. Website commits follow `commits`: the same date range, exclusions (`-x`, `--extend-exclusions`, `.gitignore`) and branch, credited to the commit's author and added up when names are combined into one row.
 
+**Limits of reviews.** Reviews come from the same request as the pull requests, so they cost no extra `gh` calls. Only the first 100 reviews of each pull request are read; a pull request with more has the rest left out. A review is credited to the GitHub user who submitted it, so a person who only reviews (and has no commits, pull requests or pushes in the range) still gets a row of their own. A review made by an AI agent through someone's GitHub account is that person's review; a bot account such as `copilot-pull-request-reviewer[bot]` gets a row of its own, as a bot that opens pull requests does. With `-b`, only reviews of pull requests whose base branch is that branch are counted.
+
 **Matching GitHub users to git authors.** Each git author name is compared with the GitHub users active in the repository, trying these in order and stopping at the first that finds exactly one user:
 
 1. **Email.** The email is a GitHub `noreply` address containing the username, GitHub itself links one of the author's commits to an account, or the email is the public email of a GitHub profile.
@@ -275,11 +281,11 @@ If a step finds several users it is skipped as ambiguous and the next is tried. 
 
 **How the other options apply.**
 
-- `-s` / `-e`: each pull request count uses its own timestamp (opened, merged or closed), and each push its push time, against the same inclusive local-time range as commits.
-- `-b`: only pull requests whose base branch is that branch are counted (without `-b`, all pull requests count), and pushes and website commits are counted on that branch instead of the default branch.
+- `-s` / `-e`: each pull request count uses its own timestamp (opened, merged or closed), each push its push time, and each review its submission time, against the same inclusive local-time range as commits.
+- `-b`: only pull requests (and reviews of pull requests) whose base branch is that branch are counted (without `-b`, all pull requests count), and pushes and website commits are counted on that branch instead of the default branch.
 - `-u`: selects the combined row whose author names or emails equal the value exactly, or whose GitHub username equals it ignoring case. The whole combined row is reported, so `-u` with one email address also includes the person's commits under their other names and emails, and a value that matches nobody prints no row.
-- `-c`: removes only rows with no git activity, no pull requests and no pushes. Email addresses do not count as activity.
-- `-x`: has no effect on pull requests or pushes; it does apply to `web_commits`, which only counts commits that `commits` counts.
+- `-c`: removes only rows with no git activity, no pull requests, no pushes and no reviews. Email addresses do not count as activity.
+- `-x`: has no effect on pull requests, pushes or reviews; it does apply to `web_commits`, which only counts commits that `commits` counts.
 
 ### Formatting the results
 
@@ -306,6 +312,54 @@ gitlogstats -u bloombar -s 11/15/2021 -e 12/15/2021 -rf repos.txt -f json
 ### Debugging
 
 Use `-v` to print debugging information. It is written to standard error, so the results on standard output can still be redirected to a file or piped to another program.
+
+## AI agent engagement: `aistats`
+
+Installing `gitlogstats` also installs `aistats`, a second command for courses in which students build their project with AI coding agents (Claude Code, GitHub Copilot agent mode in VS Code, OpenAI Codex CLI) and are graded on how well they supervise them. A hook in each student's repository saves a copy of every agent session's transcript under `ai/transcripts/<git username>/<tool>/<session id>--<branch>.jsonl`, with a `.meta.json` file beside it that records the tool, the session id and the student's git name and email. Students commit and push these files. `aistats` reads them and prints counts in the same CSV, JSON or Markdown shape as `gitlogstats`, so the same scoring notebook can use them.
+
+```
+aistats -r https://github.com/owner/student-project.git -s 09/01/2029 -e 12/15/2029
+aistats -rf repos.txt -a developer -f json
+aistats -rf repos.txt -a session -c
+```
+
+It clones repositories the same way (`-r` or `-rf`, the `repos/` folder, `--clobber`) and reads the transcripts from **every branch pushed to the remote**, without checking any branch out. A session saved on several branches is counted once, using its most recently saved copy. `-b BRANCH` reads one branch only, `-u` selects one developer by exact git username or email, `-c` removes rows with no human messages, `-f` picks the format and `-v` reports on standard error which files were read, which duplicates were dropped and which files were skipped and why (for example, no readable `.meta.json`). Only events inside `-s`/`-e` (local time, with the optional times of day of `gitlogstats`) are counted.
+
+The default output has one row per developer per repository, with these columns:
+
+| Column | Meaning |
+| --- | --- |
+| `repository`, `username`, `email` | the repository (`owner/name`), and the developer's git username and email from the meta files; sessions are grouped by exact username across tools |
+| `github_username` | empty for now (GitHub users are not matched yet); the column is there for the scoring notebook |
+| `sessions` | sessions with at least one human message in the date range |
+| `active_days` | distinct local days with at least one human message |
+| `human_messages`, `human_words` | prompts typed by the human, and the words in them |
+| `interruptions` | times the human stopped the agent mid-turn |
+| `rejections` | tool calls the human refused |
+| `manual_approvals` | tool calls a human approved when asked (not those the settings approve automatically) |
+| `tool_calls` | tool calls made by the agents, subagents included |
+| `agent_breaches` | shell commands the agents ran that break the course's git conventions: `git push` with `--force`, `-f` or `--force-with-lease`; `git rebase`; `--no-verify` on any git command, or `git commit -n`; setting `core.hooksPath`; and `git push <remote> main` or `master`. They count whether or not they succeeded |
+
+`-a developer` gives one row per developer summed over all repositories (`repository` becomes `repositories`, the number of repositories with activity; a day worked in several repositories counts once in `active_days`). `-a session` gives one row per session, with `repository, username, email, tool, session_id, branches, first_activity, last_activity` and the counts, to help an instructor choose which transcripts to read.
+
+### What each tool records
+
+Not every tool records every metric, and a metric a tool does not record counts as 0, so **comparing students who use different tools is not fair**:
+
+| Tool | Human messages | Interruptions | Rejections and manual approvals | Tool calls and breaches |
+| --- | --- | --- | --- | --- |
+| Claude Code | yes | yes | yes | yes |
+| GitHub Copilot (VS Code) | yes | inferred: a turn that never ends, other than the last one | not recorded (0) | yes |
+| OpenAI Codex CLI (**experimental**) | yes | yes | not recorded (0) | yes |
+
+The Codex parser was written from the OpenAI Codex source code, not from real transcripts, and has not been checked against real sessions.
+
+### Limitations
+
+- The counts measure **activity, not quality**. A long, careful prompt and a padded one both add to `human_messages` and `human_words`; read the transcripts of the sessions the table points you to (`-a session`) before grading.
+- Transcripts are saved by a hook that students run and commit, so a student can omit sessions. The hook also shortens text values longer than 4000 characters, so the words of a very long prompt are understated.
+- A student is identified by the git user name in the meta file, matched exactly. A session whose folder name differs from its meta file's user name (for example a teammate's file committed by mistake) is credited to the meta file's user and reported with `-v`.
+- `agent_breaches` read the command text only, conservatively: a command built by a script, or run through `$(...)`, is not seen.
 
 ## How statistics are counted
 

@@ -269,8 +269,9 @@ def main():
         "--github",
         help="Also report GitHub pull requests opened, merged, closed and "
         "self-merged per contributor, with their git and GitHub emails, their "
-        "pushes to the analyzed branch and their commits made on the GitHub "
-        "website, and match GitHub users to git authors. "
+        "pushes to the analyzed branch, their commits made on the GitHub "
+        "website and the reviews they gave on other people's pull requests, "
+        "and match GitHub users to git authors. "
         "Needs the GitHub CLI (gh), signed in",
         default=False,
         action="store_true",

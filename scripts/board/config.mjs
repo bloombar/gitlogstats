@@ -59,6 +59,11 @@ export const FAMILY_LABEL = {
     color: '555555',
     description: 'Packaging, CI & release',
   },
+  AI: {
+    name: 'area:ai-agents',
+    color: '006b75',
+    description: 'AI agent engagement statistics',
+  },
   FUTURE: {
     name: 'area:future',
     color: 'ededed',
