@@ -184,21 +184,19 @@ JSON has no comments, so the reasons for each setting are here. Each setting rep
 
 The caps follow the same idea as the notebook's: modest, about what a steadily engaged student reaches over a few weeks, so that one huge number (hundreds of messages, one very long prompt) cannot outweigh everything else, and padding a count past the cap gains nothing.
 
-| Scored metric           | Cap  | Why                                                                                                                        |
-| ----------------------- | ---- | -------------------------------------------------------------------------------------------------------------------------- |
-| `sessions`              | 6    | Several separate working sessions show steady use; splitting work into many tiny sessions should not pay                   |
-| `active_days`           | 5    | Rewards working on several days rather than the night before the deadline; the same as the `commits` cap                   |
-| `human_messages`        | 40   | A few dozen prompts is real back-and-forth with the agent; beyond that, more messages say little about their quality       |
-| `human_words`           | 1500 | About 40 messages of a sentence or two each; stops pasted logs or very long prompts from dominating                        |
-| `interruptions`         | 3    | Stopping the agent when it goes the wrong way shows attention, but a few times is enough to show it                        |
-| `rejections`            | 3    | Refusing an agent action shows the student read it; as for interruptions                                                   |
-| `manual_approvals`      | 15   | Checking actions before allowing them shows supervision, but approving is one click, so the cap keeps it from being farmed |
-| `prs_opened`            | 3    | The same as the notebook's cap                                                                                             |
-| `prs_closed`            | 3    | The same as the notebook's cap                                                                                             |
-| `reviews_given`         | 3    | Reviewing teammates' pull requests is part of checking the agents' work                                                    |
-| `reviews_with_comments` | 2    | Lower than `reviews_given`: a written review takes more effort than an approval, and a couple show the habit               |
+| Scored metric           | Cap  | Why                                                                                                                  |
+| ----------------------- | ---- | -------------------------------------------------------------------------------------------------------------------- |
+| `sessions`              | 6    | Several separate working sessions show steady use; splitting work into many tiny sessions should not pay             |
+| `active_days`           | 5    | Rewards working on several days rather than the night before the deadline; the same as the `commits` cap             |
+| `human_messages`        | 40   | A few dozen prompts is real back-and-forth with the agent; beyond that, more messages say little about their quality |
+| `human_words`           | 1500 | About 40 messages of a sentence or two each; stops pasted logs or very long prompts from dominating                  |
+| `interruptions`         | 3    | Stopping the agent when it goes the wrong way shows attention, but a few times is enough to show it                  |
+| `prs_opened`            | 3    | The same as the notebook's cap                                                                                       |
+| `prs_closed`            | 3    | The same as the notebook's cap                                                                                       |
+| `reviews_given`         | 3    | Reviewing teammates' pull requests is part of checking the agents' work                                              |
+| `reviews_with_comments` | 2    | Lower than `reviews_given`: a written review takes more effort than an approval, and a couple show the habit         |
 
-`tool_calls` is deliberately **not scored**: it counts what the agent did, not what the student did, and a student who lets an agent run unchecked would score highest. It stays in the statistics CSV for the instructor to see.
+`tool_calls` is deliberately **not scored**: it counts what the agent did, not what the student did, and a student who lets an agent run unchecked would score highest. `rejections` and `manual_approvals` are not scored either: only Claude Code records them, so students using other tools could never earn those points. All three stay in the statistics CSV for the instructor to see.
 
 Penalties use the same formula as the notebook: each costs `max_penalty × min(amount over allowed, full_at) ÷ full_at` points.
 
@@ -215,8 +213,8 @@ Penalties use the same formula as the notebook: each costs `max_penalty × min(a
 
 ### Limitations
 
-- **The tools record different things.** GitHub Copilot transcripts have no record of permission prompts, so its users always have 0 `rejections` and `manual_approvals`, and its `interruptions` are inferred. OpenAI Codex does not save approvals either (0 `rejections` and `manual_approvals`). Students who use these tools therefore score lower on those metrics than Claude Code users who did the same. If a class uses a mix of tools, consider removing those metrics from `CAPS`.
-- **The counts can be gamed.** A student can pad the numbers with many short or long prompts, extra sessions or needless approvals. The caps limit how much this gains, but they cannot tell a thoughtful prompt from filler. Read a sample of transcripts before relying on the scores.
+- **The tools record different things.** GitHub Copilot and OpenAI Codex transcripts have no record of permission prompts (always 0 `rejections` and `manual_approvals`), which is why those two are not scored; Copilot's `interruptions` are also inferred. A class that uses only Claude Code can add them to `CAPS` (e.g. 3 and 15).
+- **The counts can be gamed.** A student can pad the numbers with many short or long prompts, or extra sessions. The caps limit how much this gains, but they cannot tell a thoughtful prompt from filler. Read a sample of transcripts before relying on the scores.
 - **Transcripts only count once pushed.** A session that was not committed and pushed to GitHub before the end of the period does not exist for `aistats`; a pull request whose transcript was never pushed counts toward `prs_without_transcript`.
 - **Scores are relative and measure activity, not quality**, as with the standard scores.
 
