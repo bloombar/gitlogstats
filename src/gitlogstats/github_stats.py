@@ -19,11 +19,13 @@ from .github import (
     contributor_logins,
     count_pull_requests,
     count_pushes,
+    count_reviews,
     count_web_commits,
     GITHUB_COMMITTER_EMAIL,
     events_by_day,
     fetch_pull_requests,
     fetch_pushes,
+    reviews_on,
     github_repo_from_url,
     local_day,
     user_profile,
@@ -53,7 +55,8 @@ def fetch(parser, identities, github_repo):
     @param parser: the GitLogsParser of the repository (for verbose output)
     @param identities: {author_name: {email: commit hash}} from get_identities
     @param github_repo: "owner/repo"
-    @returns: a dict with prs, pushes (to the checked-out branch), commits (committed_commits), matches
+    @returns: a dict with prs, reviews (STAT-16), pushes (to the checked-out
+        branch), commits (committed_commits), matches
         ({author_name: (login, tier)}) and github_emails ({login: email})
     @raises GitHubError: if GitHub cannot be read for this repository
     """
@@ -69,7 +72,9 @@ def fetch(parser, identities, github_repo):
     else:
         pushes = fetch_pushes(github_repo, branch)
 
+    reviews = reviews_on(prs)
     logins = {pr["login"] for pr in prs} | contributor_logins(github_repo)
+    logins |= {review["login"] for review in reviews}
     candidates = {}
     for login in sorted(logins):
         profile = {"name": None, "email": None}
@@ -123,6 +128,7 @@ def fetch(parser, identities, github_repo):
     parser.verboseprint(f"GitHub API calls: {api_calls}")
     return {
         "prs": prs,
+        "reviews": reviews,
         "pushes": pushes,
         "commits": parser.committed_commits(),
         "matches": matches,
@@ -158,7 +164,7 @@ def tally(parser, rows, data, identities, start, end, branch, events=None):
     @param start: first day, mm/dd/yyyy, optionally with a time (FILT-9)
     @param end: last day, mm/dd/yyyy, optionally with a time (FILT-9)
     @param branch: count only pull requests with this base branch, if given
-    @param events: {"prs", "pushes", "commits"} limited to the range (OUT-7);
+    @param events: {"prs", "pushes", "reviews", "commits"} limited to the range (OUT-7);
         defaults to everything in data (the whole -s/-e range)
     @returns: the combined rows
     """
@@ -170,6 +176,11 @@ def tally(parser, rows, data, identities, start, end, branch, events=None):
         key = known.setdefault(login.casefold(), login)
         found = pr_counts.setdefault(key, {})
         found["pushes_to_default"] = found.get("pushes_to_default", 0) + number
+
+    # STAT-16: reviews given, credited to the reviewer's GitHub user
+    for login, found in count_reviews(events["reviews"], start, end, branch).items():
+        key = known.setdefault(login.casefold(), login)
+        pr_counts.setdefault(key, {}).update(found)
 
     # STAT-15: commits GitHub created itself, apart from pull request merges
     web_commits = count_web_commits(events["commits"], data["prs"])
@@ -302,7 +313,7 @@ def github_day_rows(parser, repo_url, identities, args):
             data["prs"], data["pushes"], args.start, args.end, args.branch
         )
         # STAT-15: only commits GitHub committed can be website commits
-        none = {"prs": [], "pushes": [], "commits": []}
+        none = {"prs": [], "pushes": [], "reviews": [], "commits": []}
         for commit in data["commits"]:
             if commit["committer_email"].strip().casefold() == GITHUB_COMMITTER_EMAIL:
                 day = local_day(commit["committed"])

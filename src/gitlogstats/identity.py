@@ -45,8 +45,9 @@ GENERIC_LOCAL_PARTS = {
 
 _SUMMED_FIELDS = ["commits", "insertions", "deletions", "files", "merges"]
 _PR_FIELDS = GITHUB_FIELDNAMES[1:]
-# per-GitHub-user counts: pull requests (STAT-8 to 12) and pushes (STAT-14)
-_USER_FIELDS = _PR_FIELDS + ACTIVITY_FIELDNAMES[:1]
+# per-GitHub-user counts: pull requests (STAT-8 to 12), pushes (STAT-14) and
+# reviews (STAT-16); web_commits is counted per git author instead (STAT-15)
+_USER_FIELDS = _PR_FIELDS + [f for f in ACTIVITY_FIELDNAMES if f != "web_commits"]
 
 
 def login_from_noreply(email):
@@ -195,6 +196,8 @@ def _blank_row(row):
     out["github_email"] = ""
     out["pushes_to_default"] = 0
     out["web_commits"] = row.get("web_commits", 0)  # STAT-15
+    out["reviews_given"] = 0  # STAT-16
+    out["reviews_with_comments"] = 0
     return out
 
 

@@ -27,8 +27,19 @@ GITHUB_FIELDNAMES = [
 # STAT-13: the email columns that follow the pull-request columns
 EMAIL_FIELDNAMES = ["git_email", "github_email"]
 
-# STAT-14, STAT-15: the activity columns that follow the email columns
-ACTIVITY_FIELDNAMES = ["pushes_to_default", "web_commits"]
+# STAT-14, STAT-15, STAT-16: the activity columns that follow the email
+# columns. GITHUB_FIELDNAMES counts what happened to a person's own pull
+# requests; these count what a person did (push, commit on the website, review
+# someone else's pull request), so the review columns belong here.
+ACTIVITY_FIELDNAMES = [
+    "pushes_to_default",
+    "web_commits",
+    "reviews_given",
+    "reviews_with_comments",
+]
+
+# STAT-16: the review state of a review that was never submitted
+PENDING_REVIEW = "PENDING"
 
 # STAT-14: the activity types that are a person pushing to a branch
 PUSH_TYPES = ("push", "force_push")
@@ -64,9 +75,13 @@ PULLS_QUERY = (
     "repository(owner:$owner,name:$name){"
     "pullRequests(first:100,after:$endCursor){"
     "pageInfo{hasNextPage endCursor} "
-    "nodes{author{login __typename} mergedBy{login __typename} "
+    "nodes{number headRefName author{login __typename} "
+    "mergedBy{login __typename} "
     "state createdAt mergedAt closedAt baseRefName "
-    "mergeCommit{oid committedDate}}}}}"
+    "mergeCommit{oid committedDate} "
+    # STAT-16: the first 100 reviews of each pull request (no further pages)
+    "reviews(first:100){nodes{author{login __typename} state submittedAt "
+    "body comments{totalCount}}}}}}}"
 )
 
 # Login given to pull requests whose author's account was deleted
@@ -234,6 +249,22 @@ def _graphql_login(account):
     return login + "[bot]" if account.get("__typename") == "Bot" else login
 
 
+def _review(node):
+    """
+    STAT-16: read one review from the GraphQL response.
+    @param node: a review: author, state, submittedAt, body, comments
+    @returns: {"login", "state", "submitted_at", "substantive"}; substantive
+        is True when the body is not blank or there is an inline comment
+    """
+    comments = (node.get("comments") or {}).get("totalCount") or 0
+    return {
+        "login": _graphql_login(node.get("author")) or GHOST_LOGIN,
+        "state": node.get("state"),
+        "submitted_at": node.get("submittedAt"),
+        "substantive": bool((node.get("body") or "").strip()) or comments > 0,
+    }
+
+
 def fetch_pull_requests(repo):
     """
     List every pull request of a repository, in any state.
@@ -241,8 +272,13 @@ def fetch_pull_requests(repo):
     @returns: a list of dicts with login, user_type, state ("open" or
         "closed"), created_at, merged_at, closed_at, base (the base branch
         name), merged_by (a login, or None if not merged or unknown),
-        merge_commit (the hash of the commit that merged it, or None) and
-        merge_committed_at (that commit's committer time, or None)
+        merge_commit (the hash of the commit that merged it, or None),
+        merge_committed_at (that commit's committer time, or None), number
+        (the pull request number), head (the name of its head branch, or None
+        if that branch's repository was deleted) and reviews (STAT-16: a list
+        of dicts with login, state, submitted_at and substantive, for at most
+        the first 100 reviews; substantive is True when the review has text or
+        an inline comment)
     @raises GitHubError: if the request fails
     """
     owner, name = repo.split("/", 1)
@@ -255,6 +291,7 @@ def fetch_pull_requests(repo):
         for pull in repository["pullRequests"]["nodes"]:
             author = pull.get("author")
             merge_commit = pull.get("mergeCommit") or {}
+            reviews = ((pull.get("reviews") or {}).get("nodes")) or []
             result.append(
                 {
                     "login": _graphql_login(author) or GHOST_LOGIN,
@@ -267,6 +304,9 @@ def fetch_pull_requests(repo):
                     "merged_by": _graphql_login(pull.get("mergedBy")),
                     "merge_commit": merge_commit.get("oid"),
                     "merge_committed_at": merge_commit.get("committedDate"),
+                    "number": pull.get("number"),
+                    "head": pull.get("headRefName"),
+                    "reviews": [_review(review) for review in reviews],
                 }
             )
     return result
@@ -325,15 +365,18 @@ def events_by_day(prs, pushes, start, end, branch=None):
     @param start: first day, mm/dd/yyyy, optionally with a time (FILT-9)
     @param end: last day, mm/dd/yyyy, optionally with a time (FILT-9)
     @param branch: keep only pull requests with this base branch, if given
-    @returns: {day (mm/dd/yyyy): {"prs": [...], "pushes": [...], "commits":
-        []}}; a pull request is listed on each day it was opened, merged or
-        closed, and "commits" is left for the caller to fill
+    @returns: {day (mm/dd/yyyy): {"prs": [...], "pushes": [...], "reviews":
+        [...], "commits": []}}; a pull request is listed on each day it was
+        opened, merged or closed, a review (STAT-16) on the day it was
+        submitted, and "commits" is left for the caller to fill
     """
     in_range = _range_test(start, end)
     days = {}
 
     def bucket(day):
-        return days.setdefault(day, {"prs": [], "pushes": [], "commits": []})
+        return days.setdefault(
+            day, {"prs": [], "pushes": [], "reviews": [], "commits": []}
+        )
 
     for pr in prs:
         if branch is not None and pr["base"] != branch:
@@ -344,6 +387,9 @@ def events_by_day(prs, pushes, start, end, branch=None):
     for push in pushes:
         if in_range(push["timestamp"]):
             bucket(local_day(push["timestamp"]))["pushes"].append(push)
+    for review in reviews_on(prs, branch):
+        if in_range(review["submitted_at"]):
+            bucket(local_day(review["submitted_at"]))["reviews"].append(review)
     return days
 
 
@@ -387,6 +433,66 @@ def count_pull_requests(prs, start, end, branch=None):
             and in_range(pr["closed_at"])
         ):
             row["prs_closed_unmerged"] += 1
+    return counts
+
+
+def reviews_on(prs, branch=None):
+    """
+    STAT-16: list the reviews that count as reviews given: submitted (never
+    PENDING) reviews on pull requests written by someone else. GitHub lets an
+    author review their own pull request, which is not a review given.
+    @param prs: the list from fetch_pull_requests
+    @param branch: keep only pull requests with this base branch, if given
+    @returns: a list of dicts with login (the reviewer), author (the pull
+        request's author), base, submitted_at and substantive
+    """
+    reviews = []
+    for pr in prs:
+        if branch is not None and pr["base"] != branch:
+            continue
+        for review in pr.get("reviews", ()):
+            if review["state"] == PENDING_REVIEW or not review["submitted_at"]:
+                continue
+            # two deleted accounts both show as "ghost" but are not the same
+            same = review["login"].casefold() == pr["login"].casefold()
+            if same and review["login"] != GHOST_LOGIN:
+                continue
+            reviews.append(
+                {
+                    "login": review["login"],
+                    "author": pr["login"],
+                    "base": pr["base"],
+                    "submitted_at": review["submitted_at"],
+                    "substantive": review["substantive"],
+                }
+            )
+    return reviews
+
+
+def count_reviews(reviews, start, end, branch=None):
+    """
+    STAT-16: count each user's reviews given in a date range, by the time the
+    review was submitted (inclusive local time, as in FILT-1). Only the first
+    100 reviews of each pull request are fetched, so more are not counted.
+    @param reviews: the list from reviews_on
+    @param start: first day, mm/dd/yyyy, optionally with a time (FILT-9)
+    @param end: last day, mm/dd/yyyy, optionally with a time (FILT-9)
+    @param branch: count only reviews of pull requests with this base branch
+    @returns: {login: {"reviews_given", "reviews_with_comments"}}
+    """
+    in_range = _range_test(start, end)
+    counts = {}
+    for review in reviews:
+        if branch is not None and review["base"] != branch:
+            continue
+        if not in_range(review["submitted_at"]):
+            continue
+        row = counts.setdefault(
+            review["login"], {"reviews_given": 0, "reviews_with_comments": 0}
+        )
+        row["reviews_given"] += 1
+        if review["substantive"]:
+            row["reviews_with_comments"] += 1
     return counts
 
 

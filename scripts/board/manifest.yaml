@@ -21,15 +21,15 @@
 - id: CLI-3
   title: GitHub pull-request statistics
   full: --github adds GitHub pull-request statistics (STAT-8 to STAT-12),
-    contributor emails (STAT-13), pushes to the analyzed branch (STAT-14) and
-    website commits (STAT-15) for repositories hosted on github.com, appending
-    the columns github_username, prs_opened, prs_merged, prs_closed_unmerged,
-    prs_self_merged, git_email, github_email, pushes_to_default, web_commits to
+    contributor emails (STAT-13), pushes to the analyzed branch (STAT-14),
+    website commits (STAT-15) and reviews given (STAT-16) for repositories
+    hosted on github.com, appending the columns github_username, prs_opened,
+    prs_merged, prs_closed_unmerged, prs_self_merged, git_email, github_email,
+    pushes_to_default, web_commits, reviews_given, reviews_with_comments to
     every output format. Without --github, the output and behaviour are
     unchanged, GitHub is never contacted and the GitHub CLI (gh) is not needed.
     With --github, the GitHub API is called through gh api, so gh must be
-    installed and signed in. This is checked before any repository is cloned; if
-    it fails, nothing is printed to standard…
+    installed and signed in. This is checked before any…
   section: §5 Command-Line Interface
   family: CLI
   phase: 1
@@ -163,8 +163,8 @@
     even when there are no rows, and the output ends with a single newline. With
     --github, the columns github_username, prs_opened, prs_merged,
     prs_closed_unmerged, prs_self_merged, git_email, github_email,
-    pushes_to_default, web_commits are appended, and are in the header even when
-    there are no rows (CLI-3).
+    pushes_to_default, web_commits, reviews_given, reviews_with_comments are
+    appended, and are in the header even when there are no rows (CLI-3).
   section: §4 Output
   family: OUT
   phase: 1
@@ -215,8 +215,8 @@
     non-zero count, git or GitHub, as for -c); there is no repository column.
     With --github, the columns github_username, prs_opened, prs_merged,
     prs_closed_unmerged, prs_self_merged, git_email, github_email,
-    pushes_to_default, web_commits follow. Rows are combined when they share a
-    GitHub username (ignoring case), or, for rows without…
+    pushes_to_default, web_commits, reviews_given, reviews_with_comments follow.
+    Rows are combined when they share a GitHub username…
   section: §4 Output
   family: OUT
   phase: 1
@@ -548,6 +548,22 @@
     request is not a website commit. Such a commit is the merge commit GitHub
     names for a merged pull request, or was committed within 2 seconds of one
     (the other commits of a…"
+  section: §2 Contribution Statistics
+  family: STAT
+  phase: 1
+  status: Done
+- id: STAT-16
+  title: Pull request reviews given
+  full: With --github, for each contributor, how many reviews they gave on other
+    people's pull requests, reported in a reviews_given column, and how many of
+    those said something, in a reviews_with_comments column, appended after
+    web_commits. A bare approval is weaker evidence of engagement than a review
+    that explains or questions something, so the two are kept apart. A review
+    counts in reviews_given when it was submitted (a review still pending, which
+    only its writer can see, never counts), its submission time (submittedAt) is
+    in the date range, and the pull request was written by someone else (the
+    reviewer is not the pull request's author, ignoring case; GitHub lets
+    authors leave comment reviews…
   section: §2 Contribution Statistics
   family: STAT
   phase: 1

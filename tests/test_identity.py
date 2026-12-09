@@ -447,3 +447,18 @@ def test_consolidate_github_only_row_has_no_git_email():
         list(out[0])
         == FIELDNAMES + GITHUB_FIELDNAMES + EMAIL_FIELDNAMES + ACTIVITY_FIELDNAMES
     )
+
+
+def test_consolidate_adds_review_counts_and_zero_for_the_rest():
+    rows = [git_row("Ann", 2), git_row("Bob", 1)]
+    counts = {
+        "ann-gh": {"reviews_given": 3, "reviews_with_comments": 2},
+        "eve": {"reviews_given": 1, "reviews_with_comments": 0},
+    }
+    out = consolidate(rows, {"Ann": ("ann-gh", "x")}, counts, "r", "s", "e", {}, {})
+    by_name = {row["username"] or row["github_username"]: row for row in out}
+    pairs = {
+        n: (r["reviews_given"], r["reviews_with_comments"]) for n, r in by_name.items()
+    }
+    assert pairs == {"Ann": (3, 2), "Bob": (0, 0), "eve": (1, 0)}
+    assert list(by_name["eve"])[-2:] == ["reviews_given", "reviews_with_comments"]

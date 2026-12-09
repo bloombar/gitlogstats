@@ -1859,7 +1859,12 @@ GITHUB_COLUMNS = [
 ]
 PR_COLUMNS = GITHUB_COLUMNS[1:]
 EMAIL_COLUMNS = ["git_email", "github_email"]
-ACTIVITY_COLUMNS = ["pushes_to_default", "web_commits"]
+ACTIVITY_COLUMNS = [
+    "pushes_to_default",
+    "web_commits",
+    "reviews_given",
+    "reviews_with_comments",
+]
 NOT_INSTALLED = (
     "gitlogstats: --github needs the GitHub CLI (gh), which is not installed. "
     "Install it from https://cli.github.com and run 'gh auth login', "
@@ -1880,14 +1885,35 @@ def at(year, month, day, hour=12, minute=0, second=0):
     return utc.strftime("%Y-%m-%dT%H:%M:%SZ")
 
 
+def review(login, when, state="APPROVED", body="", comments=0):
+    """A review of a pull request as the GitHub GraphQL API returns it (STAT-16)."""
+    return {
+        "author": {"login": login, "__typename": "User"} if login else None,
+        "state": state,
+        "submittedAt": when,
+        "body": body,
+        "comments": {"totalCount": comments},
+    }
+
+
 def pr(
-    login, created, merged=None, closed=None, base="main", merged_by=None, commit=None
+    login,
+    created,
+    merged=None,
+    closed=None,
+    base="main",
+    merged_by=None,
+    commit=None,
+    reviews=(),
 ):
     """
     A pull request as the GitHub GraphQL API returns it. *commit* is the merge
-    commit, as (hash, committer time).
+    commit, as (hash, committer time); *reviews* are made with review().
     """
     return {
+        "number": 1,
+        "headRefName": "feature",
+        "reviews": {"nodes": list(reviews)},
         "author": {"login": login, "__typename": "User"},
         "mergedBy": {"login": merged_by, "__typename": "User"} if merged_by else None,
         "state": "MERGED" if merged else ("CLOSED" if closed else "OPEN"),
@@ -2296,13 +2322,13 @@ class TestGitHub:
     ):
         out, _ = self.github(monkeypatch, capsys, tmp_path, "-u", "alice-gh")
         assert out.splitlines()[1].endswith(
-            ",alice-gh,3,1,1,1,alice@example.com; asmith@example.com,,0,0"
+            ",alice-gh,3,1,1,1,alice@example.com; asmith@example.com,,0,0,0,0"
         )
         out, _ = self.github(
             monkeypatch, capsys, tmp_path, "-u", "alice-gh", "-f", "markdown"
         )
         assert out.splitlines()[2].endswith(
-            "| alice-gh | 3 | 1 | 1 | 1 | alice@example.com; asmith@example.com |  | 0 | 0 |"
+            "| alice-gh | 3 | 1 | 1 | 1 | alice@example.com; asmith@example.com |  | 0 | 0 | 0 | 0 |"
         )
 
     @pytest.mark.parametrize(
@@ -2355,18 +2381,18 @@ class TestGitHub:
         assert out == (
             "username,repository,start_date,end_date,commits,insertions,deletions,"
             "files,merges,github_username,prs_opened,prs_merged,prs_closed_unmerged,prs_self_merged,git_email,github_email,"
-            "pushes_to_default,web_commits\n"
-            "Bob,acme/widgets,01/01/2024,12/31/2024,1,2,0,1,0,bobby,0,1,0,0,bob@example.com,,0,0\n"
+            "pushes_to_default,web_commits,reviews_given,reviews_with_comments\n"
+            "Bob,acme/widgets,01/01/2024,12/31/2024,1,2,0,1,0,bobby,0,1,0,0,bob@example.com,,0,0,0,0\n"
         )
         out, _ = self.github(
             monkeypatch, capsys, tmp_path, "-u", "Bob", "-f", "markdown"
         )
         header, _, row = out.splitlines()
         assert header.endswith(
-            "| merges | github_username | prs_opened | prs_merged | prs_closed_unmerged | prs_self_merged | git_email | github_email | pushes_to_default | web_commits |"
+            "| merges | github_username | prs_opened | prs_merged | prs_closed_unmerged | prs_self_merged | git_email | github_email | pushes_to_default | web_commits | reviews_given | reviews_with_comments |"
         )
         assert row.endswith(
-            "| 0 | bobby | 0 | 1 | 0 | 0 | bob@example.com |  | 0 | 0 |"
+            "| 0 | bobby | 0 | 1 | 0 | 0 | bob@example.com |  | 0 | 0 | 0 | 0 |"
         )
 
     def test_empty_csv_still_has_the_github_columns(
@@ -2376,7 +2402,7 @@ class TestGitHub:
         assert out == (
             "username,repository,start_date,end_date,commits,insertions,deletions,"
             "files,merges,github_username,prs_opened,prs_merged,prs_closed_unmerged,prs_self_merged,git_email,github_email,"
-            "pushes_to_default,web_commits\n"
+            "pushes_to_default,web_commits,reviews_given,reviews_with_comments\n"
         )
 
     # --- email columns (STAT-13)
@@ -2534,7 +2560,7 @@ class TestGitHub:
         )
         out, _ = self.github(monkeypatch, capsys, tmp_path)
         table = list(csv.DictReader(io.StringIO(out)))
-        assert list(table[0])[-9:] == GITHUB_COLUMNS + EMAIL_COLUMNS + ACTIVITY_COLUMNS
+        assert list(table[0])[-11:] == GITHUB_COLUMNS + EMAIL_COLUMNS + ACTIVITY_COLUMNS
         assert table[0]["git_email"].split("; ") == [
             "111+adal99@users.noreply.github.com",
             "a.old@x.example",
@@ -2587,16 +2613,16 @@ class TestGitHub:
         row = json.loads(out)[0]
         assert (row["username"], row["commits"], row["insertions"]) == ("Alice", 1, 3)
         assert [row[c] for c in GITHUB_COLUMNS] == [None] * 5
-        assert [row[c] for c in ACTIVITY_COLUMNS] == [None, None]
+        assert [row[c] for c in ACTIVITY_COLUMNS] == [None] * 4
         assert [c for c in calls() if c[0] == "api"] == []
         out, _ = run_github(monkeypatch, capsys, tmp_path, *argv)
         assert (
             out.splitlines()[1]
-            == "Alice,remotes/widgets,01/01/2024,12/31/2024,1,3,0,1,0,,,,,,alice@example.com,,,"
+            == "Alice,remotes/widgets,01/01/2024,12/31/2024,1,3,0,1,0,,,,,,alice@example.com,,,,,"
         )
         out, _ = run_github(monkeypatch, capsys, tmp_path, *argv, "-f", "markdown")
         assert out.splitlines()[2].endswith(
-            "| 0 |  |  |  |  |  | alice@example.com |  |  |  |"
+            "| 0 |  |  |  |  |  | alice@example.com |  |  |  |  |  |"
         )
 
     def test_github_failure_for_one_repository_does_not_stop_the_next(
@@ -3579,12 +3605,12 @@ class TestAggregateByDay:
             for day, d in days.items()
         }  # fmt: skip
         assert summary == {
-            "03/09/2024": (0, 1, 1, 1, 0, 0, 0, 0, 0),
-            "03/10/2024": (1, 1, 1, 0, 0, 0, 0, 0, 0),
+            "03/09/2024": (0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0),
+            "03/10/2024": (1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0),
             # ada's self-merge, mia's new pull request and Bob's local commit
-            "03/11/2024": (1, 2, 3, 1, 1, 0, 1, 0, 0),
-            "03/12/2024": (1, 1, 1, 0, 0, 0, 0, 0, 1),
-            "03/13/2024": (0, 1, 1, 0, 0, 0, 0, 1, 0),
+            "03/11/2024": (1, 2, 3, 1, 1, 0, 1, 0, 0, 0, 0),
+            "03/12/2024": (1, 1, 1, 0, 0, 0, 0, 0, 1, 0, 0),
+            "03/13/2024": (0, 1, 1, 0, 0, 0, 0, 1, 0, 0, 0),
         }
         # the days add up to the totals printed without -a
         plain = json.loads(run_github(monkeypatch, capsys, tmp_path, *argv)[0])
@@ -3663,5 +3689,290 @@ class TestAggregateByDay:
         assert "not a github.com repository" in err
         assert out.splitlines() == [
             DAY_HEADER + "," + ",".join(PR_COLUMNS + ACTIVITY_COLUMNS),
-            "03/11/2024,1,5,0,1,0,1,1,,,,,,",
+            "03/11/2024,1,5,0,1,0,1,1,,,,,,,,",
         ]
+
+
+class TestReviewsGiven:
+    """STAT-16: reviews of other people's pull requests, with --github."""
+
+    @pytest.fixture
+    def widgets(self, tmp_path):
+        repo = Repo(tmp_path / "remotes" / "widgets")
+        repo.write("a.txt", lines(3))
+        repo.commit("ada", "work", email="ada@example.com", date="2024-03-10 12:00:00")
+        return repo
+
+    def run(self, monkeypatch, capsys, tmp_path, *argv):
+        out, err = run_github(
+            monkeypatch, capsys, tmp_path, "-r", GITHUB_URL, "--github", *DATES, *argv
+        )
+        return out, err
+
+    def rows(self, out):
+        return {r["username"] or r["github_username"]: r for r in json.loads(out)}
+
+    def counts(self, row):
+        return (row["reviews_given"], row["reviews_with_comments"])
+
+    def test_a_reviewer_without_commits_gets_a_row_of_their_own(
+        self, widgets, tmp_path, monkeypatch, capsys
+    ):
+        github_world(
+            tmp_path,
+            monkeypatch,
+            widgets,
+            prs=[
+                pr("adal99", at(2024, 3, 11), reviews=[review("eve", at(2024, 3, 12))])
+            ],
+            contributors=["adal99"],
+        )
+        out, err = self.run(monkeypatch, capsys, tmp_path, "-f", "json")
+        rows = self.rows(out)
+        assert err == ""
+        eve = rows["eve"]
+        assert (eve["username"], eve["github_username"]) == ("", "eve")
+        assert self.counts(eve) == (1, 0)
+        assert [eve[c] for c in PR_COLUMNS] == [0, 0, 0, 0]
+        assert (eve["commits"], eve["insertions"], eve["deletions"]) == (0, 0, 0)
+        assert self.counts(rows["ada"]) == (0, 0)  # the author reviewed nothing
+        # -c keeps a developer whose only activity is a review; -u finds them
+        out, _ = self.run(monkeypatch, capsys, tmp_path, "-f", "json", "-c")
+        assert "eve" in self.rows(out)
+        out, _ = self.run(monkeypatch, capsys, tmp_path, "-f", "json", "-u", "EVE")
+        assert list(self.rows(out)) == ["eve"]
+
+    def test_reviews_are_credited_to_a_matched_git_author(
+        self, widgets, tmp_path, monkeypatch, capsys
+    ):
+        widgets.write("b.txt", lines(1))
+        widgets.commit(
+            "Bob", "work", email="bob@example.com", date="2024-03-10 13:00:00"
+        )
+        github_world(
+            tmp_path,
+            monkeypatch,
+            widgets,
+            prs=[
+                pr(
+                    "adal99",
+                    at(2024, 3, 11),
+                    reviews=[review("Bobby", at(2024, 3, 12))],
+                )
+            ],
+            users={"bobby": {"name": "Bob", "email": "bob@example.com"}},
+            contributors=["adal99", "bobby"],
+        )
+        out, _ = self.run(monkeypatch, capsys, tmp_path, "-f", "json")
+        rows = [r for r in json.loads(out) if r["username"] == "Bob"]
+        # one row, with the commit and the review, even though the review's
+        # login differs in case from the profile that matched
+        assert [(r["commits"], r["github_username"]) for r in rows] == [(1, "bobby")]
+        assert self.counts(rows[0]) == (1, 0)
+
+    def test_own_pull_request_and_pending_reviews_do_not_count(
+        self, widgets, tmp_path, monkeypatch, capsys
+    ):
+        github_world(
+            tmp_path,
+            monkeypatch,
+            widgets,
+            prs=[
+                pr(
+                    "adal99",
+                    at(2024, 3, 11),
+                    reviews=[
+                        # the author commenting on their own pull request
+                        review("adal99", at(2024, 3, 12), "COMMENTED", "thanks"),
+                        review("AdaL99", at(2024, 3, 12), "COMMENTED", "case"),
+                        review("eve", None, "PENDING", "draft", comments=2),
+                        review("eve", at(2024, 3, 13), "CHANGES_REQUESTED", "no"),
+                        review("eve", at(2024, 3, 13), "DISMISSED"),
+                        review("eve", at(2024, 3, 14), "COMMENTED", "ok"),
+                        review("eve", at(2024, 3, 14), "APPROVED"),
+                    ],
+                )
+            ],
+            contributors=["adal99"],
+        )
+        out, _ = self.run(monkeypatch, capsys, tmp_path, "-f", "json")
+        rows = self.rows(out)
+        assert self.counts(rows["ada"]) == (0, 0)
+        assert self.counts(rows["eve"]) == (4, 2)
+
+    def test_reviews_are_filtered_by_submission_time_to_the_second(
+        self, widgets, tmp_path, monkeypatch, capsys
+    ):
+        # FILT-9: a review counts when it was submitted inside the range, not
+        # when its pull request was opened or merged
+        github_world(
+            tmp_path,
+            monkeypatch,
+            widgets,
+            prs=[
+                pr(
+                    "adal99",
+                    at(2024, 3, 14),
+                    merged=at(2024, 3, 20),
+                    reviews=[
+                        review("eve", at(2024, 3, 15, 8, 59, 59)),  # before
+                        review("eve", at(2024, 3, 15, 9, 0, 0)),  # the start
+                        review("eve", at(2024, 3, 15, 17, 0, 59)),  # last second
+                        review("eve", at(2024, 3, 15, 17, 1, 0)),  # after
+                        review("eve", at(2023, 12, 31, 23, 0, 0)),  # last year
+                    ],
+                )
+            ],
+            contributors=["adal99"],
+        )
+        argv = ["-f", "json", "-s", "03/15/2024 09:00", "-e", "03/15/2024 17:00"]
+        out, _ = self.run(monkeypatch, capsys, tmp_path, *argv)
+        assert self.counts(self.rows(out)["eve"]) == (2, 0)
+        # the whole year takes the 2023 review out and the others in
+        out, _ = self.run(monkeypatch, capsys, tmp_path, "-f", "json")
+        assert self.counts(self.rows(out)["eve"]) == (4, 0)
+
+    def test_reviews_with_comments_counts_text_or_inline_comments(
+        self, widgets, tmp_path, monkeypatch, capsys
+    ):
+        when = at(2024, 3, 12)
+        github_world(
+            tmp_path,
+            monkeypatch,
+            widgets,
+            prs=[
+                pr(
+                    "adal99",
+                    at(2024, 3, 11),
+                    reviews=[
+                        review("eve", when, "COMMENTED", "looks wrong"),  # body
+                        review("eve", when, "COMMENTED", "", comments=3),  # inline
+                        review("eve", when, "APPROVED", "", comments=0),  # bare
+                        review("eve", when, "APPROVED", "  \n\t "),  # whitespace
+                        review("eve", when, "APPROVED", "lgtm", comments=1),  # both
+                    ],
+                )
+            ],
+            contributors=["adal99"],
+        )
+        out, _ = self.run(monkeypatch, capsys, tmp_path, "-f", "json")
+        assert self.counts(self.rows(out)["eve"]) == (5, 3)
+
+    def test_reviews_appear_on_their_submitted_day_and_sum_by_developer(
+        self, widgets, tmp_path, monkeypatch, capsys
+    ):
+        github_world(
+            tmp_path,
+            monkeypatch,
+            widgets,
+            prs=[
+                pr(
+                    "adal99",
+                    at(2024, 3, 9),
+                    reviews=[
+                        review("eve", at(2024, 3, 11, 0, 0, 30), body="x"),
+                        review("eve", at(2024, 3, 11, 23, 59, 30)),
+                        review("eve", at(2024, 3, 13, 12), comments=1),
+                    ],
+                )
+            ],
+            contributors=["adal99"],
+        )
+        out, _ = self.run(monkeypatch, capsys, tmp_path, "-f", "json", "-a", "day")
+        days = {d["date"]: d for d in json.loads(out)}
+        # 03/10 has Ada's commit; 03/09 her pull request; the reviews are on
+        # their own days, not on the day the pull request was opened
+        assert list(days) == ["03/09/2024", "03/10/2024", "03/11/2024", "03/13/2024"]
+        assert {d: self.counts(row) for d, row in days.items()} == {
+            "03/09/2024": (0, 0),
+            "03/10/2024": (0, 0),
+            "03/11/2024": (2, 1),
+            "03/13/2024": (1, 1),
+        }
+        out, _ = self.run(
+            monkeypatch, capsys, tmp_path, "-f", "json", "-a", "developer"
+        )
+        eve = self.rows(out)["eve"]
+        assert self.counts(eve) == (3, 2)
+        out, _ = self.run(
+            monkeypatch, capsys, tmp_path, "-f", "json", "-a", "repository"
+        )
+        assert self.counts(json.loads(out)[0]) == (3, 2)
+
+    def test_the_branch_option_counts_reviews_of_pull_requests_into_it(
+        self, widgets, tmp_path, monkeypatch, capsys
+    ):
+        widgets.git("branch", "dev")
+        when = at(2024, 3, 12)
+        github_world(
+            tmp_path,
+            monkeypatch,
+            widgets,
+            prs=[
+                pr("adal99", at(2024, 3, 11), reviews=[review("eve", when, body="a")]),
+                pr(
+                    "adal99",
+                    at(2024, 3, 11),
+                    base="dev",
+                    reviews=[review("eve", when), review("fay", when)],
+                ),
+            ],
+            contributors=["adal99"],
+        )
+        out, _ = self.run(monkeypatch, capsys, tmp_path, "-f", "json")
+        assert self.counts(self.rows(out)["eve"]) == (2, 1)  # no -b: every pull request
+        out, _ = self.run(monkeypatch, capsys, tmp_path, "-f", "json", "-b", "dev")
+        rows = self.rows(out)
+        assert self.counts(rows["eve"]) == (1, 0)
+        assert self.counts(rows["fay"]) == (1, 0)
+        out, _ = self.run(monkeypatch, capsys, tmp_path, "-f", "json", "-b", "main")
+        rows = self.rows(out)
+        assert self.counts(rows["eve"]) == (1, 1)
+        assert "fay" not in rows
+
+    def test_deleted_and_bot_reviewers_are_credited_like_pull_request_authors(
+        self, widgets, tmp_path, monkeypatch, capsys
+    ):
+        when = at(2024, 3, 12)
+        bot = review("copilot", when)
+        bot["author"]["__typename"] = "Bot"
+        github_world(
+            tmp_path,
+            monkeypatch,
+            widgets,
+            prs=[
+                pr(
+                    "adal99",
+                    at(2024, 3, 11),
+                    reviews=[review(None, when), review(None, when), bot],
+                ),
+                pr(None, at(2024, 3, 11), reviews=[review(None, when)]),
+            ],
+            contributors=["adal99"],
+        )
+        out, _ = self.run(monkeypatch, capsys, tmp_path, "-f", "json")
+        rows = self.rows(out)
+        # two deleted accounts cannot be told apart: a review of a deleted
+        # account's pull request by a deleted account is still a review given
+        assert self.counts(rows["ghost"]) == (3, 0)
+        assert self.counts(rows["copilot[bot]"]) == (1, 0)
+
+    def test_github_unavailable_leaves_both_columns_empty(
+        self, tmp_path, monkeypatch, capsys
+    ):
+        local = Repo(tmp_path / "remotes" / "local")
+        local.write("b.txt", lines(5))
+        local.commit("Bob", "work", date="2024-03-11 08:00:00", email="bob@example.com")
+        github_world(tmp_path, monkeypatch, local)
+        out, err = run_github(
+            monkeypatch, capsys, tmp_path, "-r", local.path, "--github", *DATES, "-f", "json"
+        )  # fmt: skip
+        assert "not a github.com repository" in err
+        (row,) = json.loads(out)
+        assert (row["reviews_given"], row["reviews_with_comments"]) == (None, None)
+        out, _ = run_github(
+            monkeypatch, capsys, tmp_path, "-r", local.path, "--github", *DATES,
+            "-f", "json", "-a", "developer",
+        )  # fmt: skip
+        (row,) = json.loads(out)
+        assert (row["reviews_given"], row["reviews_with_comments"]) == (None, None)

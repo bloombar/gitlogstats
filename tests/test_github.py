@@ -276,7 +276,12 @@ def test_fetch_pull_requests_fields(tmp_path, monkeypatch):
         "merged_by": "alice-dev",
         "merge_commit": "abc123",
         "merge_committed_at": "2026-03-03T09:59:55Z",
+        "number": 7,  # STAT-16
+        "head": "feat/login",
+        "reviews": [],
     }
+    # a pull request with no number, head or reviews in the response
+    assert (prs[1]["number"], prs[1]["head"], prs[1]["reviews"]) == (None, None, [])
     assert prs[1]["merge_commit"] is None and prs[1]["merge_committed_at"] is None
     assert prs[1]["merged_at"] is None and prs[1]["state"] == "open"
     assert prs[1]["merged_by"] is None
@@ -838,3 +843,133 @@ def test_events_by_day_groups_pull_requests_and_pushes_by_local_day():
     # without a branch, every base counts
     assert "03/07/2024" in events_by_day(prs, [], "01/01/2024", "03/30/2024")
     assert events_by_day([], [], "01/01/2024", "03/30/2024") == {}
+
+
+# --- STAT-16: reviews given
+
+
+def pull(login, reviews, base="main"):
+    """A pull request dict as fetch_pull_requests returns it, with reviews."""
+    return {
+        "login": login,
+        "base": base,
+        "reviews": [
+            {"login": r[0], "state": r[1], "submitted_at": r[2], "substantive": r[3]}
+            for r in reviews
+        ],
+    }
+
+
+def test_fetch_pull_requests_reads_reviews(tmp_path, monkeypatch):
+    def node(login, state, when, body, comments, typename="User"):
+        author = {"login": login, "__typename": typename} if login else None
+        return {
+            "author": author,
+            "state": state,
+            "submittedAt": when,
+            "body": body,
+            "comments": {"totalCount": comments},
+        }
+
+    nodes = [
+        {
+            "number": 12,
+            "headRefName": "feat/x",
+            "author": {"login": "ann", "__typename": "User"},
+            "state": "OPEN",
+            "createdAt": "2026-03-02T15:04:05Z",
+            "baseRefName": "main",
+            "reviews": {
+                "nodes": [
+                    node("bo", "APPROVED", "2026-03-03T10:00:00Z", "", 0),
+                    node("bo", "COMMENTED", "2026-03-03T10:00:00Z", " \n", 2),
+                    node("cy", "COMMENTED", "2026-03-03T10:00:00Z", "hm", 0),
+                    node(None, "PENDING", None, None, 0),
+                    node("dep", "APPROVED", "2026-03-03T10:00:00Z", None, 0, "Bot"),
+                ]
+            },
+        }
+    ]
+    install_fake_gh(tmp_path, monkeypatch, {GRAPHQL: {"graphql_pages": [nodes]}})
+    (found,) = fetch_pull_requests(REPO)
+    assert (found["number"], found["head"]) == (12, "feat/x")
+    assert [(r["login"], r["state"], r["substantive"]) for r in found["reviews"]] == [
+        ("bo", "APPROVED", False),
+        ("bo", "COMMENTED", True),  # only an inline comment
+        ("cy", "COMMENTED", True),  # only text
+        ("ghost", "PENDING", False),
+        ("dep[bot]", "APPROVED", False),
+    ]
+    assert found["reviews"][3]["submitted_at"] is None
+
+
+def test_reviews_query_asks_for_the_review_fields_in_the_same_request():
+    query = github.PULLS_QUERY
+    assert "number headRefName" in query
+    assert "reviews(first:100)" in query
+    assert "submittedAt" in query and "comments{totalCount}" in query
+
+
+def test_reviews_on_skips_pending_own_and_other_branches():
+    done = "2026-03-03T10:00:00Z"
+    prs = [
+        pull(
+            "ann",
+            [
+                ("ann", "COMMENTED", done, True),  # own pull request
+                ("ANN", "APPROVED", done, False),  # own, other case
+                ("bo", "PENDING", None, True),  # never submitted
+                ("bo", "PENDING", done, True),  # pending, whatever the time
+                ("bo", "APPROVED", None, False),  # no submission time
+                ("bo", "APPROVED", done, False),
+            ],
+        ),
+        pull("ghost", [("ghost", "APPROVED", done, False)]),
+        pull("ann", [("cy", "COMMENTED", done, True)], base="dev"),
+    ]
+    assert [(r["login"], r["author"]) for r in github.reviews_on(prs)] == [
+        ("bo", "ann"),
+        ("ghost", "ghost"),
+        ("cy", "ann"),
+    ]
+    assert [r["login"] for r in github.reviews_on(prs, "dev")] == ["cy"]
+    assert github.reviews_on(prs, "nope") == []
+
+
+def test_count_reviews_by_submission_time_and_branch():
+    prs = [
+        pull(
+            "ann",
+            [
+                ("bo", "APPROVED", "2026-03-03T10:00:00Z", False),
+                ("bo", "COMMENTED", "2026-03-04T10:00:00Z", True),
+                ("bo", "APPROVED", "2026-04-01T10:00:00Z", True),  # after
+            ],
+        ),
+        pull("ann", [("bo", "APPROVED", "2026-03-03T10:00:00Z", True)], base="dev"),
+    ]
+    reviews = github.reviews_on(prs)
+    args = ("03/01/2026", "03/31/2026")
+    assert github.count_reviews(reviews, *args) == {
+        "bo": {"reviews_given": 3, "reviews_with_comments": 2}
+    }
+    assert github.count_reviews(reviews, *args, branch="main") == {
+        "bo": {"reviews_given": 2, "reviews_with_comments": 1}
+    }
+    assert github.count_reviews(reviews, "03/05/2026", "03/06/2026") == {}
+
+
+def test_events_by_day_lists_a_review_on_its_submitted_day():
+    prs = [
+        dict(
+            pull("ann", [("bo", "APPROVED", "2026-03-05T10:00:00Z", True)]),
+            created_at="2026-03-02T10:00:00Z",
+            merged_at=None,
+            closed_at=None,
+        )
+    ]
+    days = events_by_day(prs, [], "03/01/2026", "03/31/2026")
+    assert sorted(days) == ["03/02/2026", "03/05/2026"]
+    assert days["03/02/2026"]["reviews"] == []
+    assert [r["login"] for r in days["03/05/2026"]["reviews"]] == ["bo"]
+    assert events_by_day(prs, [], "03/01/2026", "03/31/2026", "dev") == {}
