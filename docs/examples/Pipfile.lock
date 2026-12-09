@@ -515,12 +515,12 @@
         },
         "gitlogstats": {
             "hashes": [
-                "sha256:5e638c29ae776c0deaf8a97195ebb0b449a36cade57fa11d1a21a53cf94b05f4",
-                "sha256:d549c2b7d403e99e6c2c873864c67cef3bd37b61aa325563afe2bd004763a5ff"
+                "sha256:01918a3a018780af703666db8ed4221a9454641ea990613c75c76530dc1ce763",
+                "sha256:0eb7e7c69e42a951275e84334437b2ff98cb278a1b6660ec1008138c5a42ed12"
             ],
             "index": "pypi",
             "markers": "python_version >= '3.7'",
-            "version": "==1.13.0"
+            "version": "==1.14.0"
         },
         "h11": {
             "hashes": [
@@ -678,11 +678,11 @@
         },
         "jupyter-server": {
             "hashes": [
-                "sha256:2a6467606af7dbae2e7e31640030025969e15db6a649eae334af90415dc71dca",
-                "sha256:a8960aa29263f6041283e97d4756b099fb49b767baab6371891ecb1bd40a63df"
+                "sha256:233951885b2dc78dc7fc7bb1be9729ba7008d8209f8e0fd131b212c46746ed15",
+                "sha256:25af94cf53acee1f3c604aae4a5156f1402243d19655cab197de42f6c4c71a25"
             ],
             "markers": "python_version >= '3.10'",
-            "version": "==2.21.1"
+            "version": "==2.21.2"
         },
         "jupyter-server-terminals": {
             "hashes": [
@@ -1599,11 +1599,11 @@
         },
         "terminado": {
             "hashes": [
-                "sha256:a4468e1b37bb318f8a86514f65814e1afc977cf29b3992a4500d9dd305dcceb0",
-                "sha256:de09f2c4b85de4765f7714688fff57d3e75bad1f909b589fde880460c753fd2e"
+                "sha256:735bfd8122589505f79e3a4f4145b980bbcc2217fe8355afb07f157507e549a4",
+                "sha256:ffaf84487b91737eb0a5e761786b6fdfba1d8f24f7b659c9a1d56bd31050882a"
             ],
-            "markers": "python_version >= '3.8'",
-            "version": "==0.18.1"
+            "markers": "python_version >= '3.11'",
+            "version": "==0.19.0"
         },
         "tinycss2": {
             "hashes": [
