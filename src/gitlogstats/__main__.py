@@ -13,6 +13,7 @@ from .github import (
     ACTIVITY_FIELDNAMES,
     EMAIL_FIELDNAMES,
     GITHUB_FIELDNAMES,
+    REVIEW_FIELDNAMES,
     GitHubUnavailable,
     check_gh,
 )
@@ -269,10 +270,17 @@ def main():
         "--github",
         help="Also report GitHub pull requests opened, merged, closed and "
         "self-merged per contributor, with their git and GitHub emails, their "
-        "pushes to the analyzed branch, their commits made on the GitHub "
-        "website and the reviews they gave on other people's pull requests, "
-        "and match GitHub users to git authors. "
+        "pushes to the analyzed branch and their commits made on the GitHub "
+        "website, and match GitHub users to git authors. "
         "Needs the GitHub CLI (gh), signed in",
+        default=False,
+        action="store_true",
+    )
+    # STAT-16: with --github, also the reviews each person gave on other
+    # people's pull requests; not yet in --help
+    parser.add_argument(
+        "--reviews",
+        help=argparse.SUPPRESS,
         default=False,
         action="store_true",
     )
@@ -288,6 +296,9 @@ def main():
 
     if range_start(args.start) > range_end(args.end):
         parser.error("the start date must not be after the end date")
+
+    if args.reviews and not args.github:
+        parser.error("--reviews needs --github")
 
     # -x replaces the defaults, --extend-exclusions adds to whatever -x left
     args.exclusions = split_exclusions(args.exclusions, args.extend_exclusions)
@@ -391,12 +402,16 @@ def main():
         # an empty CSV table still gets the columns it would have had
         if args.aggregate:
             # OUT-6, OUT-7: one row per developer, repository or day
-            all_results = aggregate.aggregate(all_results, args.aggregate, args.github)
-            fieldnames = aggregate.fieldnames(args.aggregate, args.github)
+            all_results = aggregate.aggregate(
+                all_results, args.aggregate, args.github, args.reviews
+            )
+            fieldnames = aggregate.fieldnames(args.aggregate, args.github, args.reviews)
         elif args.github:
             fieldnames = (
                 FIELDNAMES + GITHUB_FIELDNAMES + EMAIL_FIELDNAMES + ACTIVITY_FIELDNAMES
             )
+            if args.reviews:
+                fieldnames = fieldnames + REVIEW_FIELDNAMES  # STAT-16
         else:
             fieldnames = None
         output = last_parser.format_results(all_results, args.format, fieldnames)

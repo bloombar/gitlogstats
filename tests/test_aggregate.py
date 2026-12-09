@@ -458,7 +458,7 @@ def test_no_rows(mode):
 
 
 class TestReviewColumns:
-    """STAT-16: the review counts are summed like every other count."""
+    """STAT-16: with --reviews, the review counts are summed like every other count."""
 
     def rows(self):
         return [
@@ -472,18 +472,25 @@ class TestReviewColumns:
 
     @pytest.mark.parametrize("mode", [DEVELOPER, REPOSITORY, DAY])
     def test_columns_are_present_in_every_mode(self, mode):
-        columns = fieldnames(mode, True)
+        columns = fieldnames(mode, True, reviews=True)
         assert columns[-2:] == ["reviews_given", "reviews_with_comments"]
+        assert columns[:-2] == fieldnames(mode, True)
         assert "reviews_given" not in fieldnames(mode, False)
 
     def test_developer_sums_both_columns(self):
-        (row,) = aggregate(self.rows(), DEVELOPER, True)
+        (row,) = aggregate(self.rows(), DEVELOPER, True, reviews=True)
         assert (row["reviews_given"], row["reviews_with_comments"]) == (5, 4)
-        (row,) = aggregate([unavailable("eve", "three")], DEVELOPER, True)
+        missing = unavailable("eve", "three")
+        missing.update(reviews_given=None, reviews_with_comments=None)
+        (row,) = aggregate([missing], DEVELOPER, True, reviews=True)
         assert (row["reviews_given"], row["reviews_with_comments"]) == (None, None)
 
     def test_a_review_alone_makes_a_row_active(self):
         rows = [github_row("", "one", login="eve", commits=0, reviews_given=1)]
         rows[0]["date"] = "03/01/2024"
-        (row,) = aggregate(rows, DAY, True)
+        (row,) = aggregate(rows, DAY, True, reviews=True)
         assert (row["reviews_given"], row["contributors"]) == (1, 1)
+
+    def test_without_reviews_the_columns_are_left_out(self):
+        (row,) = aggregate(self.rows(), DEVELOPER, True)
+        assert "reviews_given" not in row and row["commits"] == 2

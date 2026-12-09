@@ -1859,12 +1859,8 @@ GITHUB_COLUMNS = [
 ]
 PR_COLUMNS = GITHUB_COLUMNS[1:]
 EMAIL_COLUMNS = ["git_email", "github_email"]
-ACTIVITY_COLUMNS = [
-    "pushes_to_default",
-    "web_commits",
-    "reviews_given",
-    "reviews_with_comments",
-]
+ACTIVITY_COLUMNS = ["pushes_to_default", "web_commits"]
+REVIEW_COLUMNS = ["reviews_given", "reviews_with_comments"]  # with --reviews
 NOT_INSTALLED = (
     "gitlogstats: --github needs the GitHub CLI (gh), which is not installed. "
     "Install it from https://cli.github.com and run 'gh auth login', "
@@ -2322,13 +2318,13 @@ class TestGitHub:
     ):
         out, _ = self.github(monkeypatch, capsys, tmp_path, "-u", "alice-gh")
         assert out.splitlines()[1].endswith(
-            ",alice-gh,3,1,1,1,alice@example.com; asmith@example.com,,0,0,0,0"
+            ",alice-gh,3,1,1,1,alice@example.com; asmith@example.com,,0,0"
         )
         out, _ = self.github(
             monkeypatch, capsys, tmp_path, "-u", "alice-gh", "-f", "markdown"
         )
         assert out.splitlines()[2].endswith(
-            "| alice-gh | 3 | 1 | 1 | 1 | alice@example.com; asmith@example.com |  | 0 | 0 | 0 | 0 |"
+            "| alice-gh | 3 | 1 | 1 | 1 | alice@example.com; asmith@example.com |  | 0 | 0 |"
         )
 
     @pytest.mark.parametrize(
@@ -2381,18 +2377,18 @@ class TestGitHub:
         assert out == (
             "username,repository,start_date,end_date,commits,insertions,deletions,"
             "files,merges,github_username,prs_opened,prs_merged,prs_closed_unmerged,prs_self_merged,git_email,github_email,"
-            "pushes_to_default,web_commits,reviews_given,reviews_with_comments\n"
-            "Bob,acme/widgets,01/01/2024,12/31/2024,1,2,0,1,0,bobby,0,1,0,0,bob@example.com,,0,0,0,0\n"
+            "pushes_to_default,web_commits\n"
+            "Bob,acme/widgets,01/01/2024,12/31/2024,1,2,0,1,0,bobby,0,1,0,0,bob@example.com,,0,0\n"
         )
         out, _ = self.github(
             monkeypatch, capsys, tmp_path, "-u", "Bob", "-f", "markdown"
         )
         header, _, row = out.splitlines()
         assert header.endswith(
-            "| merges | github_username | prs_opened | prs_merged | prs_closed_unmerged | prs_self_merged | git_email | github_email | pushes_to_default | web_commits | reviews_given | reviews_with_comments |"
+            "| merges | github_username | prs_opened | prs_merged | prs_closed_unmerged | prs_self_merged | git_email | github_email | pushes_to_default | web_commits |"
         )
         assert row.endswith(
-            "| 0 | bobby | 0 | 1 | 0 | 0 | bob@example.com |  | 0 | 0 | 0 | 0 |"
+            "| 0 | bobby | 0 | 1 | 0 | 0 | bob@example.com |  | 0 | 0 |"
         )
 
     def test_empty_csv_still_has_the_github_columns(
@@ -2402,7 +2398,7 @@ class TestGitHub:
         assert out == (
             "username,repository,start_date,end_date,commits,insertions,deletions,"
             "files,merges,github_username,prs_opened,prs_merged,prs_closed_unmerged,prs_self_merged,git_email,github_email,"
-            "pushes_to_default,web_commits,reviews_given,reviews_with_comments\n"
+            "pushes_to_default,web_commits\n"
         )
 
     # --- email columns (STAT-13)
@@ -2560,7 +2556,7 @@ class TestGitHub:
         )
         out, _ = self.github(monkeypatch, capsys, tmp_path)
         table = list(csv.DictReader(io.StringIO(out)))
-        assert list(table[0])[-11:] == GITHUB_COLUMNS + EMAIL_COLUMNS + ACTIVITY_COLUMNS
+        assert list(table[0])[-9:] == GITHUB_COLUMNS + EMAIL_COLUMNS + ACTIVITY_COLUMNS
         assert table[0]["git_email"].split("; ") == [
             "111+adal99@users.noreply.github.com",
             "a.old@x.example",
@@ -2613,16 +2609,16 @@ class TestGitHub:
         row = json.loads(out)[0]
         assert (row["username"], row["commits"], row["insertions"]) == ("Alice", 1, 3)
         assert [row[c] for c in GITHUB_COLUMNS] == [None] * 5
-        assert [row[c] for c in ACTIVITY_COLUMNS] == [None] * 4
+        assert [row[c] for c in ACTIVITY_COLUMNS] == [None, None]
         assert [c for c in calls() if c[0] == "api"] == []
         out, _ = run_github(monkeypatch, capsys, tmp_path, *argv)
         assert (
             out.splitlines()[1]
-            == "Alice,remotes/widgets,01/01/2024,12/31/2024,1,3,0,1,0,,,,,,alice@example.com,,,,,"
+            == "Alice,remotes/widgets,01/01/2024,12/31/2024,1,3,0,1,0,,,,,,alice@example.com,,,"
         )
         out, _ = run_github(monkeypatch, capsys, tmp_path, *argv, "-f", "markdown")
         assert out.splitlines()[2].endswith(
-            "| 0 |  |  |  |  |  | alice@example.com |  |  |  |  |  |"
+            "| 0 |  |  |  |  |  | alice@example.com |  |  |  |"
         )
 
     def test_github_failure_for_one_repository_does_not_stop_the_next(
@@ -3605,12 +3601,12 @@ class TestAggregateByDay:
             for day, d in days.items()
         }  # fmt: skip
         assert summary == {
-            "03/09/2024": (0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0),
-            "03/10/2024": (1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0),
+            "03/09/2024": (0, 1, 1, 1, 0, 0, 0, 0, 0),
+            "03/10/2024": (1, 1, 1, 0, 0, 0, 0, 0, 0),
             # ada's self-merge, mia's new pull request and Bob's local commit
-            "03/11/2024": (1, 2, 3, 1, 1, 0, 1, 0, 0, 0, 0),
-            "03/12/2024": (1, 1, 1, 0, 0, 0, 0, 0, 1, 0, 0),
-            "03/13/2024": (0, 1, 1, 0, 0, 0, 0, 1, 0, 0, 0),
+            "03/11/2024": (1, 2, 3, 1, 1, 0, 1, 0, 0),
+            "03/12/2024": (1, 1, 1, 0, 0, 0, 0, 0, 1),
+            "03/13/2024": (0, 1, 1, 0, 0, 0, 0, 1, 0),
         }
         # the days add up to the totals printed without -a
         plain = json.loads(run_github(monkeypatch, capsys, tmp_path, *argv)[0])
@@ -3689,12 +3685,12 @@ class TestAggregateByDay:
         assert "not a github.com repository" in err
         assert out.splitlines() == [
             DAY_HEADER + "," + ",".join(PR_COLUMNS + ACTIVITY_COLUMNS),
-            "03/11/2024,1,5,0,1,0,1,1,,,,,,,,",
+            "03/11/2024,1,5,0,1,0,1,1,,,,,,",
         ]
 
 
 class TestReviewsGiven:
-    """STAT-16: reviews of other people's pull requests, with --github."""
+    """STAT-16: reviews of other people's pull requests, with --github --reviews."""
 
     @pytest.fixture
     def widgets(self, tmp_path):
@@ -3705,8 +3701,9 @@ class TestReviewsGiven:
 
     def run(self, monkeypatch, capsys, tmp_path, *argv):
         out, err = run_github(
-            monkeypatch, capsys, tmp_path, "-r", GITHUB_URL, "--github", *DATES, *argv
-        )
+            monkeypatch, capsys, tmp_path, "-r", GITHUB_URL, "--github", "--reviews",
+            *DATES, *argv,
+        )  # fmt: skip
         return out, err
 
     def rows(self, out):
@@ -3965,14 +3962,55 @@ class TestReviewsGiven:
         local.commit("Bob", "work", date="2024-03-11 08:00:00", email="bob@example.com")
         github_world(tmp_path, monkeypatch, local)
         out, err = run_github(
-            monkeypatch, capsys, tmp_path, "-r", local.path, "--github", *DATES, "-f", "json"
+            monkeypatch, capsys, tmp_path, "-r", local.path, "--github", "--reviews",
+            *DATES, "-f", "json",
         )  # fmt: skip
         assert "not a github.com repository" in err
         (row,) = json.loads(out)
         assert (row["reviews_given"], row["reviews_with_comments"]) == (None, None)
         out, _ = run_github(
-            monkeypatch, capsys, tmp_path, "-r", local.path, "--github", *DATES,
-            "-f", "json", "-a", "developer",
+            monkeypatch, capsys, tmp_path, "-r", local.path, "--github", "--reviews",
+            *DATES, "-f", "json", "-a", "developer",
         )  # fmt: skip
         (row,) = json.loads(out)
         assert (row["reviews_given"], row["reviews_with_comments"]) == (None, None)
+        out, _ = run_github(
+            monkeypatch, capsys, tmp_path, "-r", local.path, "--github", "--reviews",
+            *DATES, "-f", "json", "-a", "day",
+        )  # fmt: skip
+        (row,) = json.loads(out)
+        assert (row["reviews_given"], row["reviews_with_comments"]) == (None, None)
+
+    def test_the_columns_come_last_in_csv_only_with_reviews(
+        self, widgets, tmp_path, monkeypatch, capsys
+    ):
+        github_world(
+            tmp_path,
+            monkeypatch,
+            widgets,
+            prs=[
+                pr("adal99", at(2024, 3, 11), reviews=[review("eve", at(2024, 3, 12))])
+            ],
+            contributors=["adal99"],
+        )
+        out, _ = self.run(monkeypatch, capsys, tmp_path)
+        header = out.splitlines()[0].split(",")
+        assert header[-4:] == ACTIVITY_COLUMNS + REVIEW_COLUMNS
+        # without --reviews, --github output is as before: no review columns,
+        # and a reviewer with nothing else to show has no row
+        out, _ = run_github(
+            monkeypatch, capsys, tmp_path, "-r", GITHUB_URL, "--github", *DATES
+        )
+        assert out.splitlines()[0].split(",")[-2:] == ACTIVITY_COLUMNS
+        assert "reviews" not in out and "eve" not in out
+
+    def test_reviews_needs_github_and_is_not_in_the_help(
+        self, widgets, tmp_path, monkeypatch, capsys
+    ):
+        with pytest.raises(SystemExit) as exc:
+            run_github(monkeypatch, capsys, tmp_path, "-r", GITHUB_URL, "--reviews")
+        assert exc.value.code == 2
+        assert "--reviews needs --github" in capsys.readouterr().err
+        with pytest.raises(SystemExit):
+            run_github(monkeypatch, capsys, tmp_path, "--help")
+        assert "reviews" not in capsys.readouterr().out
